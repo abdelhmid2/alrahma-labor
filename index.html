@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شركة الرحمة لتوريد العمالة</title>
+<link rel="stylesheet" href="styles.css">
+<!-- Firebase (compat) + SheetJS for Excel import -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.20.3/dist/xlsx.full.min.js"></script>
+<script src="firebase-config.js"></script>
+</head>
+<body>
+
+<!-- ======== LOGIN / SETUP ======== -->
+<div id="login-view" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="login-hero"><img src="images/hero-login.webp" alt="شركة الرحمة لتوريد العمالة" onerror="this.style.display='none'"></div>
+    <div class="login-logo">الرحمة</div>
+    <h1>شركة الرحمة لتوريد العمالة</h1>
+    <p class="sub">نظام إدارة العمال والشركات والفلوس</p>
+
+    <div id="db-not-ready" class="hidden">
+      <div class="error" style="text-align:right">
+        <b>قاعدة البيانات لسه مش جاهزة ⏳</b><br>
+        السيستم محتاج خطوة واحدة في Firebase عشان يشتغل: انشر قواعد Firestore بتاعة «الرحمة» (ملف <span class="num">firestore-rules-alrahma.txt</span> في المشروع).
+        بعد النشر حدّث الصفحة دي وهتشتغل على طول — من غير ما تمسح أي قواعد موجودة.
+      </div>
+      <button id="retry-db-btn" class="btn primary block" style="margin-top:12px">جرّب تاني</button>
+    </div>
+
+    <div id="setup-box" class="hidden">
+      <p class="hint">أول مرة تفتح السيستم — اعمل اليوزر والباسورد الموحد بتاع الفريق. احفظهم كويس، محدش هيقدر يدخل من غيرهم. اختار كلمة سر قوية.</p>
+      <label>اسم المستخدم<input id="setup-user" type="text" autocomplete="off" placeholder="مثال: alrahma"></label>
+      <label>كلمة السر<input id="setup-pass" type="password" autocomplete="new-password" placeholder="4 حروف على الأقل"></label>
+      <label>تأكيد كلمة السر<input id="setup-pass2" type="password" autocomplete="new-password" placeholder="اكتبها تاني"></label>
+      <button id="setup-btn" class="btn primary block">إنشاء الحساب والدخول</button>
+    </div>
+
+    <div id="login-box" class="hidden">
+      <label>اسم المستخدم<input id="login-user" type="text" autocomplete="username" placeholder="اسم المستخدم"></label>
+      <label>كلمة السر<input id="login-pass" type="password" autocomplete="current-password" placeholder="كلمة السر"></label>
+      <button id="login-btn" class="btn primary block">دخول</button>
+    </div>
+
+    <div id="login-error" class="error hidden"></div>
+  </div>
+</div>
+
+<!-- ======== APP ======== -->
+<div id="app-view" class="hidden">
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-logo">الرحمة</span>
+      <span class="brand-name">شركة الرحمة لتوريد العمالة</span>
+    </div>
+    <div class="header-actions">
+      <button id="bot-status-btn" class="btn ghost sm">🤖 حالة البوت</button>
+      <button id="change-pass-btn" class="btn ghost sm">🔒 تغيير كلمة السر</button>
+      <button id="logout-btn" class="btn ghost sm">🚪 خروج</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="dashboard" class="tab active">📊 الرئيسية والجرد</button>
+    <button data-tab="sections" class="tab">🏢 الأقسام والعمال</button>
+    <button data-tab="partners" class="tab">🤝 الشركات المتعاون معها</button>
+    <button data-tab="expenses" class="tab">💸 المصروفات</button>
+    <button data-tab="assistant" class="tab">💬 مساعد البوت</button>
+  </nav>
+
+  <main class="container">
+    <section id="tab-dashboard" class="tab-panel"></section>
+    <section id="tab-sections" class="tab-panel hidden"></section>
+    <section id="tab-partners" class="tab-panel hidden"></section>
+    <section id="tab-expenses" class="tab-panel hidden"></section>
+    <section id="tab-assistant" class="tab-panel hidden"></section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

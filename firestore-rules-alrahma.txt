@@ -1,0 +1,36 @@
+قواعد Firestore لنظام «شركة الرحمة لتوريد العمالة»
+========================================================
+
+الخطوة (مرة واحدة بس):
+1) افتح Firebase Console وادخل مشروع wardiyat-allayl.
+2) من القائمة: Build ← Firestore Database ← تبويب Rules.
+3) الصق البلوك اللي تحت ده جوه:
+   match /databases/{database}/documents {
+     ... القواعد الموجودة ...
+   }
+   يعني قبل آخر قوسين قفل — من غير ما تمسح أي حاجة موجودة.
+4) دوس Publish، وبعدها حدّث صفحة السيستم — هتشتغل على طول.
+
+مهم: البلوك ده بيضيف قواعد جديدة بس. القواعد الموجودة بتاعة وردية الليل
+والشات والترتيب وقايمة المشتريات ومتجر روائع وموقع إسراء بتفضل زي ما هي.
+
+------------------------------------------------------------
+// نظام شركة الرحمة لتوريد العمالة — قاعدة البيانات المشتركة للفريق
+// أي مستخدم مسجل دخول (حتى دخول مجهول من التطبيق نفسه) يقدر يقرأ
+// ويكتب بيانات الرحمة. البوابة الحقيقية هي اليوزر والباسورد الموحد
+// بتاع الفريق جوه السيستم نفسه.
+match /alrahma_companies/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /alrahma_workers/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /alrahma_expenses/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /alrahma_meta/{docId} {
+  allow read: if request.auth != null;
+  allow create, update: if request.auth != null;
+  allow delete: if false;
+}
+------------------------------------------------------------
