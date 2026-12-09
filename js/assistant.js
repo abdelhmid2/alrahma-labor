@@ -1,0 +1,278 @@
+// Bot assistant brain (Arabic): answers questions, looks workers up by
+// name / phone / ID-photo hash, lists a company's workers, reports money,
+// expenses and inventory. Store-agnostic: works with the Firestore store
+// in the browser AND with the Telegram worker's REST store.
+import { normAr, fmtMoney, todayISO } from './store.js';
+
+const CATEGORY_AR = {
+  sponsored_ads: 'إعلانات ممولة',
+  page_subscription: 'اشتراكات صفحة',
+  ai_subscription: 'اشتراكات AI',
+  other: 'أخرى',
+};
+const STATUS_AR = { not_contacted: 'لسه ما توصلناش', responded: 'استجابت', contracted: 'اتعاقدنا' };
+const PAY_AR = { collected: 'قبضنا', not_collected: 'لسه ما قبضناش' };
+
+function workerLine(w) {
+  const st = w.status === 'left' ? `مشي (${w.left_date || ''})` : 'شغال';
+  return `• ${w.name} — ${w.phone || 'بدون تليفون'} — ${w.job || 'بدون مهنة'} — بداية: ${w.start_date} — ${st}`;
+}
+
+function workerFull(w, companyName) {
+  return `بيانات العامل كاملة:
+الاسم: ${w.name}
+التليفون: ${w.phone || '—'}
+الرقم القومي: ${w.national_id || '—'}
+المهنة: ${w.job || '—'}
+الشركة: ${companyName || '—'}
+تاريخ بداية الشغل: ${w.start_date}
+الحالة: ${w.status === 'left' ? 'مشي' + (w.left_date ? ' بتاريخ ' + w.left_date : '') : 'شغال'}
+${w.notes ? 'ملاحظات: ' + w.notes : ''}`.trim();
+}
+
+function companyStats(store, c) {
+  const ws = store.listWorkers().filter((w) => String(w.company_id) === String(c.id));
+  const supplied = ws.length;
+  const active = ws.filter((w) => w.status === 'active').length;
+  const left = supplied - active;
+  const income = (c.fee_per_worker || 0) * supplied;
+  const expenses = store.listExpenses()
+    .filter((e) => String(e.company_id) === String(c.id))
+    .reduce((s, e) => s + (e.amount || 0), 0);
+  return { workers: ws, supplied, active, left, income, expenses, net: income - expenses };
+}
+
+function findCompany(store, textNorm) {
+  const all = store.listCompanies().slice().sort((a, b) => b.name.length - a.name.length);
+  for (const c of all) {
+    const n = normAr(c.name);
+    if (n && textNorm.includes(n)) return c;
+  }
+  return null;
+}
+
+function findWorkersByName(store, textNorm) {
+  const all = store.listWorkers();
+  // exact normalized full-name containment first, then first-two-names
+  const exact = all.filter((w) => normAr(w.name) && textNorm.includes(normAr(w.name)));
+  if (exact.length) return exact;
+  const scored = all
+    .map((w) => {
+      const parts = normAr(w.name).split(' ').filter(Boolean);
+      const first2 = parts.slice(0, 2).join(' ');
+      return { w, score: first2 && textNorm.includes(first2) ? 2 : parts[0] && textNorm.includes(parts[0]) ? 1 : 0 };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+  return scored.map((x) => x.w);
+}
+
+function extractDigits(text) {
+  const d = (text.match(/[0-9٠-٩]+/g) || []).join('');
+  const latin = d.replace(/[٠-٩]/g, (ch) => '٠١٢٣٤٥٦٧٨٩'.indexOf(ch));
+  return latin.replace(/\D/g, '');
+}
+
+// Main entry: (store, { text, photoHash }) -> { reply }
+export async function handleAssistant(store, input) {
+  const raw = (input.text || '').trim();
+  const text = normAr(raw);
+  const photoHash = input.photoHash || null;
+
+  // 1) ID-photo lookup by fingerprint
+  if (photoHash) {
+    const w = store.findWorkerByIdPhotoHash(photoHash);
+    if (w) {
+      const c = store.getCompany(w.company_id);
+      return { reply: 'لقيته من صورة البطاقة 👇\n' + workerFull(w, c?.name) };
+    }
+    return { reply: 'صورة البطاقة دي مش متسجلة عندي لأي عامل. اتأكد إن الصورة هي نفس صورة البطاقة اللي اتبعتت وقت التسجيل — ولو بعتها من تيليجرام جرّب تبعتها كملف من غير ضغط، أو ابحث بالاسم أو رقم التليفون.' };
+  }
+
+  // 2) Phone lookup (a phone number in the message)
+  const digits = extractDigits(raw);
+  if (/^(01[0-9]{9}|[0-9]{10,11})$/.test(digits) && digits.length >= 10) {
+    const tail = digits.slice(-9);
+    const w = store.listWorkers().find((x) => (x.phone || '').replace(/\D/g, '').slice(-9) === tail);
+    if (w) {
+      const c = store.getCompany(w.company_id);
+      return { reply: `الرقم ${digits} بتاع 👇\n` + workerFull(w, c?.name) };
+    }
+    return { reply: `الرقم ${digits} مش متسجل عندي لأي عامل.` };
+  }
+
+  if (!text) {
+    return { reply: helpText() };
+  }
+
+  const has = (...words) => words.some((w) => text.includes(normAr(w)));
+
+  // 3) Mark worker as left: "العامل فلان مشي"
+  if (has('مشي', 'مشى', 'ساب الشغل', 'ترك الشغل')) {
+    const matches = findWorkersByName(store, text);
+    const active = matches.filter((w) => w.status === 'active');
+    if (!matches.length) return { reply: 'مفيش عامل بالاسم ده عندي. ابعت الاسم كامل أو رقم تليفونه.' };
+    if (matches.length > 1 && active.length > 1) {
+      const names = matches.map((w) => w.name).join('، ');
+      return { reply: `فيه أكتر من عامل بالاسم ده: ${names}. ابعت الاسم كامل أو رقم التليفون عشان أسجل الصح ومغلطش.` };
+    }
+    const w = active[0] || matches[0];
+    if (w.status === 'left') return { reply: `${w.name} متسجل أصلاً إنه مشي${w.left_date ? ' بتاريخ ' + w.left_date : ''}.` };
+    const c = store.getCompany(w.company_id);
+    const today = todayISO();
+    await store.updateWorker(w.id, { status: 'left', left_date: today });
+    return { reply: `تمام ✅ سجلت إن ${w.name} مشي من شركة ${c?.name || ''} بتاريخ ${today}. بياناته محفوظة ومتحذفتش، وهتلاقيه في قائمة «المشيوا».` };
+  }
+
+  // 4) Payment status: "قبضنا من شركة X" / "لسه ما قبضناش من شركة X"
+  if (has('قبضنا', 'قبضنا من', 'ما قبضناش', 'لسه ما قبضنا')) {
+    const c = findCompany(store, text);
+    if (!c) return { reply: 'من أنهو شركة؟ اكتب اسم الشركة مع الرسالة.' };
+    const collected = has('قبضنا') && !has('ما قبضناش', 'لسه ما قبضنا');
+    const today = todayISO();
+    await store.updateCompany(c.id, {
+      payment_status: collected ? 'collected' : 'not_collected',
+      collected_at: collected ? today : null,
+    });
+    const st = companyStats(store, { ...c, payment_status: collected ? 'collected' : 'not_collected' });
+    return { reply: collected
+      ? `تمام ✅ سجلت إننا قبضنا من شركة ${c.name} بتاريخ ${today}. المستحق كان ${fmtMoney(st.income)} على ${st.supplied} عامل.`
+      : `تمام، سجلت إننا لسه ما قبضناش من شركة ${c.name}. المستحق عليها ${fmtMoney(st.income)} على ${st.supplied} عامل.` };
+  }
+
+  // 4b) Mark company as contracted: "اتعاقدنا مع شركة X و Y"
+  if (has('اتعاقدنا مع', 'تعاقدنا مع', 'اتفقنا مع')) {
+    const all = store.listCompanies();
+    const matched = all.filter((c) => normAr(c.name) && text.includes(normAr(c.name)));
+    if (!matched.length) return { reply: 'مع أنهو شركة؟ اكتب اسم الشركة مع الرسالة — مثال: «اتعاقدنا مع شركة النور».' };
+    const today = todayISO();
+    for (const c of matched) {
+      await store.updateCompany(c.id, { status: 'contracted', contracted_at: today });
+    }
+    return { reply: `تمام ✅ سجلت إننا اتعاقدنا مع ${matched.map((c) => c.name).join(' و ')} بتاريخ ${today}.` };
+  }
+
+  // 5) How many sections? "عندي كام قسم"
+  if (has('كام قسم', 'عدد الاقسام', 'الاقسام')) {
+    const ws = store.listWorkers();
+    const cs = store.listCompanies().filter((c) => ws.some((w) => String(w.company_id) === String(c.id)));
+    if (!cs.length) return { reply: 'لسه مفيش أقسام — مفيش عمال متسجلين. ابعت أول عامل وهعمل قسم شركته أوتوماتيك.' };
+    const lines = cs.map((c) => `• ${c.name}: ${ws.filter((w) => String(w.company_id) === String(c.id)).length} عامل`).join('\n');
+    return { reply: `عندك ${cs.length} قسم، وفيهم ${ws.length} عامل:\n${lines}` };
+  }
+
+  // 6) Contracted companies count
+  if (has('متعاقدين مع كام', 'كام شركة متعاقدين', 'الشركات المتعاقد معاها')) {
+    const cs = store.listCompanies().filter((c) => c.status === 'contracted');
+    if (!cs.length) return { reply: 'لسه متعاقدين مع ولا شركة.' };
+    return { reply: `متعاقدين مع ${cs.length} شركة: ${cs.map((c) => c.name).join('، ')}.` };
+  }
+
+  // 7) Not contacted yet
+  if (has('لسه كام شركة', 'ما توصلناش', 'لسه ما توصلنا', 'لم نتواصل')) {
+    const cs = store.listCompanies().filter((c) => c.status === 'not_contacted');
+    return { reply: `لسه ${cs.length} شركة ما توصلناش معاهم.` + (cs.length ? `\nأولهم: ${cs.slice(0, 10).map((c) => c.name).join('، ')}${cs.length > 10 ? '…' : ''}` : '') };
+  }
+
+  // 8) Responded count
+  if (has('كام شركة استجابت', 'استجابت معانا', 'اللي استجابت')) {
+    const cs = store.listCompanies().filter((c) => c.status === 'responded');
+    return { reply: `${cs.length} شركة استجابت معانا.` + (cs.length ? ` (${cs.map((c) => c.name).join('، ')})` : '') };
+  }
+
+  // 9) Company workers list: "عمال شركة X" / "مين في شركة X"
+  if (has('عمال شركة', 'مين في شركة', 'الناس اللي في شركة', 'بيانات اللي في شركة', 'اللي شغالين في شركة')) {
+    const c = findCompany(store, text);
+    if (!c) return { reply: 'أنهو شركة؟ اكتب اسمها.' };
+    const st = companyStats(store, c);
+    if (!st.workers.length) return { reply: `شركة ${c.name} مفيهاش عمال متسجلين لسه.` };
+    return { reply: `عمال شركة ${c.name} (${st.supplied} عامل — ${st.active} شغال، ${st.left} مشي):\n` + st.workers.map(workerLine).join('\n') };
+  }
+
+  // 10) Company money summary
+  if (has('المستحق', 'وردنا', 'المكسب', 'قبضنا', 'حساب شركة')) {
+    const c = findCompany(store, text);
+    if (!c) return { reply: 'أنهو شركة؟ اكتب اسمها.' };
+    const st = companyStats(store, c);
+    return { reply: `شركة ${c.name}:
+• المطلوب: ${c.requested_count || 0} عامل
+• وردنا لها: ${st.supplied} عامل (${st.active} شغال، ${st.left} مشي)
+• المبلغ على العامل: ${fmtMoney(c.fee_per_worker)}
+• المستحق: ${fmtMoney(st.income)}
+• المصروفات عليها: ${fmtMoney(st.expenses)}
+• الصافي: ${fmtMoney(st.net)}
+• القبض: ${PAY_AR[c.payment_status] || 'لسه ما قبضناش'}${c.collected_at ? ' بتاريخ ' + c.collected_at : ''}` };
+  }
+
+  // 11) Worker lookup by name
+  {
+    const matches = findWorkersByName(store, text);
+    if (matches.length === 1) {
+      const w = matches[0];
+      const c = store.getCompany(w.company_id);
+      return { reply: workerFull(w, c?.name) };
+    }
+    if (matches.length > 1) {
+      return { reply: `لقيت ${matches.length} عمال بالاسم ده:\n` + matches.map((w) => `• ${w.name} — ${w.phone}`).join('\n') + '\nابعت الاسم كامل أو رقم التليفون.' };
+    }
+  }
+
+  // 12) Expenses summary
+  if (has('المصروفات', 'صرفنا', 'مصروف', 'الاعلانات المموله', 'اعلانات مموله')) {
+    const m = new Date().toISOString().slice(0, 7);
+    const ex = store.listExpenses();
+    const month = ex.filter((e) => (e.date || '').slice(0, 7) === m).reduce((s, e) => s + (e.amount || 0), 0);
+    const total = ex.reduce((s, e) => s + (e.amount || 0), 0);
+    const byCat = {};
+    for (const e of ex) byCat[e.category] = (byCat[e.category] || 0) + (e.amount || 0);
+    const lines = Object.entries(byCat).sort((a, b) => b[1] - a[1])
+      .map(([cat, s]) => `• ${CATEGORY_AR[cat] || cat}: ${fmtMoney(s)}`).join('\n');
+    return { reply: `المصروفات:
+• الشهر ده: ${fmtMoney(month)}
+• الإجمالي: ${fmtMoney(total)}
+${lines || 'لسه مفيش مصروفات متسجلة.'}` };
+  }
+
+  // 13) Net / inventory
+  if (has('الصافي', 'الجرد', 'الدخل', 'الارباح')) {
+    const ws = store.listWorkers();
+    const cs = store.listCompanies();
+    let income = 0;
+    for (const c of cs) {
+      const n = ws.filter((w) => String(w.company_id) === String(c.id)).length;
+      income += (c.fee_per_worker || 0) * n;
+    }
+    const expenses = store.listExpenses().reduce((s, e) => s + (e.amount || 0), 0);
+    const active = ws.filter((w) => w.status === 'active').length;
+    const left = ws.length - active;
+    return { reply: `الجرد:
+• الشركات: ${cs.length} (اتعاقدنا مع ${cs.filter((c) => c.status === 'contracted').length}، استجابت ${cs.filter((c) => c.status === 'responded').length}، لسه ${cs.filter((c) => c.status === 'not_contacted').length})
+• العمال: ${ws.length} (${active} شغال، ${left} مشي)
+• الدخل المستحق: ${fmtMoney(income)}
+• المصروفات: ${fmtMoney(expenses)}
+• الصافي: ${fmtMoney(income - expenses)}` };
+  }
+
+  // 14) List companies
+  if (has('الشركات', 'اسماء الشركات')) {
+    const cs = store.listCompanies();
+    if (!cs.length) return { reply: 'لسه مفيش شركات متسجلة.' };
+    return { reply: `الشركات (${cs.length}):\n` + cs.map((c) => `• ${c.name} — ${STATUS_AR[c.status] || c.status}`).join('\n') };
+  }
+
+  return { reply: 'مفهمتش السؤال. جرّب واحد من دول:\n• «عندي كام قسم؟»\n• «عمال شركة النسور للأمن»\n• «العامل محمد أحمد» أو ابعت رقم تليفونه\n• «متعاقدين مع كام شركة؟»\n• «اتعاقدنا مع شركة النور»\n• «شركة النور: المستحق كام؟»\n• «محمد أحمد مشي»\n• «قبضنا من شركة النور»\n• «الجرد» أو «الصافي»\n• ابعت صورة بطاقة عامل عشان أجيب بياناته' };
+}
+
+export function helpText() {
+  return `أنا مساعد نظام شركة الرحمة لتوريد العمالة. اسألني:
+• «عندي كام قسم؟»
+• «عمال شركة النسور للأمن»
+• اسم عامل أو رقم تليفونه — أجيب ملفه كامل
+• ابعت صورة بطاقة — أجيب بيانات صاحبها
+• «متعاقدين مع كام شركة؟» / «لسه كام شركة ما توصلناش؟»
+• «اتعاقدنا مع شركة النور» — عشان تسجل التعاقد
+• «شركة النور: المستحق كام؟»
+• «محمد أحمد مشي»
+• «قبضنا من شركة النور»
+• «الجرد» أو «الصافي» أو «المصروفات»`;
+}
