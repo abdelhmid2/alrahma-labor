@@ -289,6 +289,22 @@ ${lines || 'لسه مفيش مصروفات متسجلة.'}` };
     return { reply: `الشركات (${cs.length}):\n` + cs.map((c) => `• ${c.name} — ${STATUS_AR[c.status] || c.status}`).join('\n') };
   }
 
+  // 15) Get a worker's info + ID photo ("ابعت صورة بطاقة عامل عشان أجيب
+  // بياناته", "ابعتلي بيانات عامل") — the user registered the worker and
+  // sent the ID photo; now he wants the full file back, photo included.
+  // If there is exactly one worker, send him right away, no questions.
+  if ((has('ابعت', 'ابعث', 'هات', 'عايز', 'عاوز') && has('صوره', 'صورة', 'بطاقه', 'بطاقة') && has('بيانات', 'معلومات')) ||
+      ((has('ابعتلي', 'ابعت', 'هاتلي', 'هات') || has('عايز', 'عاوز')) && has('بيانات', 'معلومات') && has('عامل'))) {
+    const ws = store.listWorkers();
+    if (!ws.length) return { reply: 'لسه مفيش عمال متسجلين.' };
+    if (ws.length === 1) {
+      const w = ws[0];
+      const c = store.getCompany(w.company_id);
+      return { reply: 'دي بياناته كاملة بصورة البطاقة 👇\n' + workerFull(w, c?.name), worker: w };
+    }
+    return { reply: `عندي ${ws.length} عمال. قولي اسم العامل أو رقم تليفونه، أو ابعت صورة بطاقته، وأنا أبعتلك بياناته وصورته:\n` + ws.map((w) => `• ${w.name} — ${w.phone || 'بدون تليفون'}`).join('\n') };
+  }
+
   return { reply: 'مفهمتش السؤال. جرّب واحد من دول:\n• «عندي كام قسم؟»\n• «عمال شركة النسور للأمن»\n• «العامل محمد أحمد» أو ابعت رقم تليفونه\n• «متعاقدين مع كام شركة؟»\n• «اتعاقدنا مع شركة النور»\n• «شركة النور: المستحق كام؟»\n• «محمد أحمد مشي»\n• «قبضنا من شركة النور»\n• «الجرد» أو «الصافي»\n• ابعت صورة بطاقة عامل عشان أجيب بياناته' };
 }
 
