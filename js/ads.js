@@ -215,3 +215,25 @@ export function generateAdText(p, whatsapp) {
     : '📲 للتواصل والتقديم واتساب: [رقم الواتساب]');
   return lines.join('\n');
 }
+
+// General company-intro post — used when the user asks for a post that is
+// not a job ad (e.g. "عرف الناس بصفحتنا"), instead of interrogating him
+// for job details he did not give.
+export function generateIntroPost(whatsapp) {
+  const lines = [
+    '👋 أهلاً بيكم في صفحة شركة الرحمة لتوريد العمالة',
+    'نوفر العمالة المدربة والمؤهلة: أمن وحراسة، نظافة، عمال إنشاءات، وخدمات أخرى.',
+    'نوصل العامل المناسب للمكان المناسب، بسرعة واحترافية.',
+    '📍 الإسكندرية، مصر',
+  ];
+  lines.push(whatsapp
+    ? `📲 للتواصل واتساب: ${whatsapp}`
+    : '📲 للتواصل واتساب: [رقم الواتساب]');
+  return lines.join('\n');
+}
+
+// True when the parsed request has no job-like field at all, so the chat
+// treats it as a general post request instead of asking for missing data.
+export function isGeneralPost(p) {
+  return !p.role && !p.count && !p.company && !p.salary && !p.hours && !p.address;
+}

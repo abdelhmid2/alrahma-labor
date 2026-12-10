@@ -4,7 +4,7 @@
 // phone sees the same data live.
 import { initFirebase, Store, hashPassword, verifyPassword, normAr, fmtMoney, todayISO } from './store.js';
 import { handleAssistant, helpText } from './assistant.js';
-import { parseAdRequest, generateAdText, coreMissing, normalizeDigits } from './ads.js';
+import { parseAdRequest, generateAdText, generateIntroPost, isGeneralPost, normalizeDigits } from './ads.js';
 import { parseImportFile } from './import.js';
 import { compressImage, sha256HexOfFile, dataUrlTooBig } from './photos.js';
 import { IMG, hero, companyLogoHTML } from './images.js';
@@ -1030,9 +1030,9 @@ async function adsSend() {
   adsPushMsg('user', text);
   const norm = normAr(normalizeDigits(text));
   const wantsPublish = /^(انشر|تمام|خلاص|اوك|نشر)/.test(norm);
+  // The user is the boss: whatever he says gets done, no questions asked.
+  // Missing details are simply left out of the post, never a reason to stop.
   if (wantsPublish && adsDraft) {
-    const core = coreMissing(adsDraft);
-    if (core.length) { adsPushMsg('bot', 'لسه ناقص قبل النشر: ' + core.join('، ') + ' — ابعتهم وأنا أجهز الإعلان.'); return; }
     adsPendingText = generateAdText(adsDraft, store.getAdsSettings().adsWhatsapp || '');
     showAdsDraft(adsPendingText);
     adsPushMsg('bot', 'دي مسودة الإعلان 👇 راجعها وعدّلها لو عايز، وبعدين دوس «انشر الإعلان».');
@@ -1041,13 +1041,16 @@ async function adsSend() {
   const parsed = parseAdRequest(text, companiesCache());
   const isNewRequest = /(محتاجين|عايزين|عاوزين|مطلوب)/.test(norm);
   adsDraft = mergeDraft(isNewRequest ? null : adsDraft, parsed);
-  if (adsDraft.missing.length) {
-    adsPushMsg('bot', 'تمام، فهمت كده:\n' + draftSummary(adsDraft) + '\nلسه ناقص: ' + adsDraft.missing.join('، ') + ' — ابعتهم، أو قولي «انشر» لو عايز أنشر باللي عندي.');
+  const wa = store.getAdsSettings().adsWhatsapp || '';
+  if (isGeneralPost(adsDraft)) {
+    // Not a job request (e.g. "عرف الناس بصفحتنا") — make a general post.
+    adsDraft = { company: null, companyId: null, role: null, count: 0, salary: 0, hours: '', address: '', missing: [], general: true };
+    adsPendingText = generateIntroPost(wa);
   } else {
-    adsPendingText = generateAdText(adsDraft, store.getAdsSettings().adsWhatsapp || '');
-    showAdsDraft(adsPendingText);
-    adsPushMsg('bot', 'دي مسودة الإعلان 👇 راجعها وعدّلها لو عايز، وبعدين دوس «انشر الإعلان».');
+    adsPendingText = generateAdText(adsDraft, wa);
   }
+  showAdsDraft(adsPendingText);
+  adsPushMsg('bot', 'دي مسودة البوست 👇 راجعها وعدّلها لو عايز، وبعدين دوس «انشر الإعلان».');
 }
 window.askAds = (q) => { const inp = $('#ads-text'); if (inp) { inp.value = q; adsSend(); } };
 
