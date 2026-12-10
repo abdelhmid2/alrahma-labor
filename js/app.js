@@ -4,6 +4,7 @@
 // phone sees the same data live.
 import { initFirebase, Store, hashPassword, verifyPassword, normAr, fmtMoney, todayISO } from './store.js';
 import { handleAssistant, helpText } from './assistant.js';
+import { parseAdRequest, generateAdText, coreMissing, normalizeDigits } from './ads.js';
 import { parseImportFile } from './import.js';
 import { compressImage, sha256HexOfFile, dataUrlTooBig } from './photos.js';
 import { IMG, hero, companyLogoHTML } from './images.js';
@@ -18,6 +19,11 @@ let store = null;
 let authed = false;
 let currentTab = 'dashboard';
 let chatHistory = [];
+let adsChat = [];
+let adsDraft = null;
+let adsPendingText = '';
+let adsFilter = 'all';
+let adsRulesMissing = false;
 
 let secFilter = { q: '', status: '', company: '' };
 let partnerFilter = { q: '', status: '' };
@@ -84,6 +90,9 @@ async function boot() {
       else if (currentTab === 'sections') renderSections();
       else if (currentTab === 'partners') renderPartners();
       else if (currentTab === 'expenses') renderExpenses();
+      // Ads tab: only refresh the history list, never the chat/draft —
+      // a full re-render would wipe what the user is typing.
+      else if (currentTab === 'ads') renderAdsHistory();
     });
     if (!authDoc) showLogin(true);
     else if (sessionStorage.getItem('alrahma_auth') === '1') showApp();
@@ -204,6 +213,7 @@ function switchTab(tab) {
   if (tab === 'partners') renderPartners();
   if (tab === 'expenses') renderExpenses();
   if (tab === 'assistant') renderAssistant();
+  if (tab === 'ads') renderAds();
 }
 $$('#tabs .tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
@@ -972,6 +982,296 @@ async function sendChat() {
   } catch (e) { pushMsg('bot', 'حصلت مشكلة: ' + e.message); }
 }
 window.askAssistant = (q) => { const inp = $('#chat-text'); if (inp) { inp.value = q; sendChat(); } };
+
+// ---------- facebook ads ----------
+function adsPushMsg(who, text) {
+  adsChat.push({ who, text });
+  const box = $('#ads-chat-box');
+  if (box) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + who;
+    div.textContent = text;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function draftSummary(d) {
+  const parts = [];
+  if (d.company) parts.push(`• الشركة: ${d.company}`);
+  if (d.role) parts.push(`• الوظيفة: ${d.role}`);
+  if (d.count) parts.push(`• العدد: ${d.count} ${d.count === 1 ? 'فرد' : 'أفراد'}`);
+  if (d.salary) parts.push(`• المرتب: ${fmt(d.salary)}`);
+  if (d.hours) parts.push(`• مواعيد العمل: ${d.hours}`);
+  if (d.address) parts.push(`• العنوان: ${d.address}`);
+  return parts.join('\n');
+}
+
+function mergeDraft(base, p) {
+  const d = base || { company: null, companyId: null, role: null, count: null, salary: null, hours: null, address: null };
+  for (const k of ['company', 'companyId', 'role', 'count', 'salary', 'hours', 'address']) {
+    if (p[k] !== null && p[k] !== undefined) d[k] = p[k];
+  }
+  d.missing = [];
+  if (!d.company) d.missing.push('اسم الشركة');
+  if (!d.role) d.missing.push('نوع الوظيفة (أمن / نظافة / إنشاءات / …)');
+  if (!d.count) d.missing.push('عدد العمال');
+  if (!d.salary) d.missing.push('المرتب');
+  if (!d.hours) d.missing.push('مواعيد العمل');
+  if (!d.address) d.missing.push('العنوان');
+  return d;
+}
+
+async function adsSend() {
+  const inp = $('#ads-text');
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  adsPushMsg('user', text);
+  const norm = normAr(normalizeDigits(text));
+  const wantsPublish = /^(انشر|تمام|خلاص|اوك|نشر)/.test(norm);
+  if (wantsPublish && adsDraft) {
+    const core = coreMissing(adsDraft);
+    if (core.length) { adsPushMsg('bot', 'لسه ناقص قبل النشر: ' + core.join('، ') + ' — ابعتهم وأنا أجهز الإعلان.'); return; }
+    adsPendingText = generateAdText(adsDraft, store.getAdsSettings().adsWhatsapp || '');
+    showAdsDraft(adsPendingText);
+    adsPushMsg('bot', 'دي مسودة الإعلان 👇 راجعها وعدّلها لو عايز، وبعدين دوس «انشر الإعلان».');
+    return;
+  }
+  const parsed = parseAdRequest(text, companiesCache());
+  const isNewRequest = /(محتاجين|عايزين|عاوزين|مطلوب)/.test(norm);
+  adsDraft = mergeDraft(isNewRequest ? null : adsDraft, parsed);
+  if (adsDraft.missing.length) {
+    adsPushMsg('bot', 'تمام، فهمت كده:\n' + draftSummary(adsDraft) + '\nلسه ناقص: ' + adsDraft.missing.join('، ') + ' — ابعتهم، أو قولي «انشر» لو عايز أنشر باللي عندي.');
+  } else {
+    adsPendingText = generateAdText(adsDraft, store.getAdsSettings().adsWhatsapp || '');
+    showAdsDraft(adsPendingText);
+    adsPushMsg('bot', 'دي مسودة الإعلان 👇 راجعها وعدّلها لو عايز، وبعدين دوس «انشر الإعلان».');
+  }
+}
+window.askAds = (q) => { const inp = $('#ads-text'); if (inp) { inp.value = q; adsSend(); } };
+
+function showAdsDraft(text) {
+  const slot = $('#ads-draft-slot');
+  if (!slot) return;
+  adsPendingText = text;
+  slot.innerHTML = `
+    <div class="ads-draft">
+      <div class="ads-draft-title">📝 مسودة الإعلان — راجعها وعدّلها قبل النشر</div>
+      <textarea id="ads-draft-text" rows="9">${esc(text)}</textarea>
+      <div class="actions">
+        <button class="btn primary" id="ads-publish">✅ انشر الإعلان</button>
+        <button class="btn" id="ads-edit">✏️ تعديل النص</button>
+        <button class="btn" id="ads-discard">إلغاء المسودة</button>
+      </div>
+      <p class="hint">النشر بيسجّل الإعلان في قايمة الانتظار (بانتظار النشر) — الناشر المربوط بالصفحة بينشره على صفحة الفيسبوك والجروبات.</p>
+    </div>`;
+  $('#ads-publish').addEventListener('click', publishAdsDraft);
+  $('#ads-edit').addEventListener('click', () => { const ta = $('#ads-draft-text'); ta.focus(); toast('عدّل النص في المربع، وبعدين دوس «انشر الإعلان»'); });
+  $('#ads-discard').addEventListener('click', () => {
+    adsDraft = null; adsPendingText = '';
+    $('#ads-draft-slot').innerHTML = '';
+    adsPushMsg('bot', 'اتلغت المسودة. ابعت طلب جديد في أي وقت.');
+  });
+}
+
+async function publishAdsDraft() {
+  if (!adsDraft) return;
+  const text = ($('#ads-draft-text')?.value || adsPendingText || '').trim();
+  if (!text) { toast('نص الإعلان فاضي'); return; }
+  const btn = $('#ads-publish');
+  if (btn) btn.disabled = true;
+  try {
+    await store.addAd({
+      text,
+      company: adsDraft.company || '',
+      companyId: adsDraft.companyId || null,
+      role: adsDraft.role || '',
+      count: adsDraft.count || 0,
+      salary: adsDraft.salary || 0,
+      hours: adsDraft.hours || '',
+      address: adsDraft.address || '',
+      status: 'pending',
+    });
+    adsDraft = null; adsPendingText = '';
+    const slot = $('#ads-draft-slot');
+    if (slot) slot.innerHTML = '';
+    adsPushMsg('bot', '✅ اتسجل الإعلان في قايمة الانتظار — حالته «بانتظار النشر». الناشر هينشره على الصفحة والجروبات.');
+    toast('اتسجل الإعلان — بانتظار النشر');
+    await store.loadAds();
+    renderAdsHistory();
+  } catch (e) {
+    if (isDbNotReadyError(e)) {
+      adsRulesMissing = true;
+      adsPushMsg('bot', 'مقدرتش أسجّل الإعلان — قواعد الإعلانات لسه متنشرتش في Firebase. انشر البلوك الجديد من ملف firestore-rules-alrahma.txt وبعدها جرّب تاني.');
+    } else {
+      adsPushMsg('bot', 'حصلت مشكلة وأنا بسجّل الإعلان: ' + e.message);
+    }
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderAdsSettings() {
+  const box = $('#ads-settings');
+  if (!box) return;
+  const s = store.getAdsSettings();
+  const groups = store.listAdGroups();
+  box.innerHTML = `
+    <div class="ads-settings">
+      <label>رقم الواتساب اللي يتحط في الإعلانات
+        <input id="ads-wa" dir="ltr" style="text-align:right" placeholder="مثال: 01000000000" value="${esc(s.adsWhatsapp || '')}">
+      </label>
+      <button class="btn primary sm" id="ads-wa-save">حفظ رقم الواتساب</button>
+      ${s.adsWhatsapp ? `<span class="hint">الرقم الحالي: <b class="num">${esc(s.adsWhatsapp)}</b> — هيتحط في أي إعلان جديد.</span>` : '<span class="hint">لسه متسجلش رقم — الإعلانات هتطلع بـ [رقم الواتساب] لحد ما تسجله.</span>'}
+      <div class="section-title"><h2>🎯 جروبات الفيسبوك المستهدفة</h2></div>
+      <p class="hint">النشر بيروح للصفحة + الجروبات دي، كام جروب قليل كل يوم عشان الصفحة متتقيدش. ضيف أسماء الجروبات اللي بتنشر شغل (مثال: جروبات وظايف أمن في الإسكندرية).</p>
+      <div class="chat-input">
+        <input id="ads-group-name" placeholder="اسم الجروب…">
+        <button class="btn primary" id="ads-group-add">➕ إضافة جروب</button>
+      </div>
+      <div id="ads-groups-list">${groups.length ? groups.map((g) => `
+        <div class="worker-row" style="margin-bottom:6px">
+          <div class="worker-info"><div class="worker-name">👥 ${esc(g.name)}</div></div>
+          <button class="btn sm danger" onclick="deleteAdsGroup('${esc(g.id)}')">حذف</button>
+        </div>`).join('') : '<p class="empty">لسه مفيش جروبات — ضيف أول جروب.</p>'}
+      </div>
+    </div>`;
+  $('#ads-wa-save').addEventListener('click', async () => {
+    const v = $('#ads-wa').value.trim().replace(/[\s-]/g, '');
+    if (!/^\+?\d{9,15}$/.test(v)) { toast('اكتب رقم واتساب صحيح (9 أرقام على الأقل)'); return; }
+    try {
+      await store.saveAdsSettings({ adsWhatsapp: v });
+      toast('اتحفظ رقم الواتساب ✅');
+      renderAdsSettings();
+    } catch (e) {
+      toast(isDbNotReadyError(e) ? 'قواعد الإعلانات لسه متنشرتش — انشر البلوك الجديد من firestore-rules-alrahma.txt' : e.message);
+    }
+  });
+  $('#ads-group-add').addEventListener('click', async () => {
+    const name = $('#ads-group-name').value.trim();
+    if (!name) return;
+    try {
+      await store.addAdGroup(name);
+      await store.loadAdGroups();
+      renderAdsSettings();
+      toast('اتضاف الجروب');
+    } catch (e) {
+      toast(isDbNotReadyError(e) ? 'قواعد الإعلانات لسه متنشرتش — انشر البلوك الجديد من firestore-rules-alrahma.txt' : e.message);
+    }
+  });
+  $('#ads-group-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ads-group-add').click(); });
+}
+window.deleteAdsGroup = async (id) => {
+  try {
+    await store.deleteAdGroup(id);
+    await store.loadAdGroups();
+    renderAdsSettings();
+    toast('اتحذف الجروب');
+  } catch (e) { toast(e.message); }
+};
+
+function renderAdsHistory() {
+  const box = $('#ads-history');
+  if (!box) return;
+  let list = store.listAds();
+  if (adsFilter !== 'all') list = list.filter((a) => a.status === adsFilter);
+  const STATUS = { pending: ['amber', '⏳ بانتظار النشر'], published: ['green', '✅ اتنشر'], failed: ['red', '❌ فشل النشر'] };
+  box.innerHTML = list.length ? list.map((a) => {
+    const [cls, label] = STATUS[a.status] || STATUS.pending;
+    const d = a.created_at ? new Date(a.created_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const preview = (a.text || '').length > 140 ? (a.text || '').slice(0, 140) + '…' : (a.text || '');
+    return `<div class="ad-card">
+      <div class="ad-card-head">
+        <b>${esc(a.company || '—')}</b>
+        <span class="badge ${cls}">${label}</span>
+      </div>
+      <div class="ad-card-meta">${esc(a.role || '')}${a.count ? ' • ' + a.count + ' ' + (a.count === 1 ? 'فرد' : 'أفراد') : ''}${a.salary ? ' • المرتب ' + fmt(a.salary) : ''} • ${d}</div>
+      <div class="ad-card-text">${esc(preview)}</div>
+      <div class="actions">
+        <button class="btn sm" onclick="copyAdText('${esc(a.id)}')">📋 نسخ الإعلان</button>
+      </div>
+    </div>`;
+  }).join('') : '<p class="empty">لسه مفيش إعلانات — ابعت أول طلب من الشات فوق.</p>';
+}
+window.copyAdText = async (id) => {
+  const a = store.listAds().find((x) => String(x.id) === String(id));
+  if (!a) return;
+  try {
+    await navigator.clipboard.writeText(a.text || '');
+    toast('اتنسخ الإعلان — الصقه في الجروب أو الصفحة');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = a.text || '';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast('اتنسخ الإعلان'); }
+    catch { toast('النسخ مش شغال في المتصفح ده — حدد النص وانسخه يدوي'); }
+    ta.remove();
+  }
+};
+
+async function loadAdsData() {
+  try {
+    await store.loadAdsSettings();
+    await store.loadAdGroups();
+    await store.loadAds();
+    const wasMissing = adsRulesMissing;
+    adsRulesMissing = false;
+    if (wasMissing && currentTab === 'ads') renderAds();
+  } catch (e) {
+    if (isDbNotReadyError(e)) {
+      if (!adsRulesMissing && currentTab === 'ads') { adsRulesMissing = true; renderAds(); }
+      adsRulesMissing = true;
+    } else {
+      console.error(e);
+    }
+  }
+  if (currentTab === 'ads') { renderAdsSettings(); renderAdsHistory(); }
+}
+
+function renderAds() {
+  const el = $('#tab-ads');
+  // keep an edited draft text across re-renders
+  const ta = $('#ads-draft-text');
+  if (ta) adsPendingText = ta.value;
+  el.innerHTML = `
+    ${hero(IMG.ads, '📣 الإعلانات', 'شات الإعلانات — قوله محتاجين كام عامل وفين، وهو يجهز الإعلان وينشره على صفحة الفيسبوك والجروبات')}
+    <div class="ads-note">📌 الإعلان اللي تنشره من هنا بيتسجل في قايمة الانتظار، والناشر المربوط بصفحة الفيسبوك «شركة الرحمة لتوريد العمالة» بينشره على الصفحة + كام جروب شغل قليل كل يوم — عشان الصفحة متتقيدش. اللي يعلّق أو يبعت على ماسنجر بيترد عليه برقم الواتساب، واللي ييجي على الواتساب انت اللي بترد عليه بإيدك.</div>
+    ${adsRulesMissing ? `<div class="error">قواعد الإعلانات لسه متنشرتش في Firebase — انشر البلوك الجديد من ملف <span class="num">firestore-rules-alrahma.txt</span> (قسم «الإعلانات») وبعدها حدّث الصفحة.</div>` : ''}
+    <div class="section-title"><h2>💬 شات الإعلانات</h2><span class="hint">اكتب طلبك بالعربي زي ما بتتكلم</span></div>
+    <div class="quick">
+      <button class="btn sm" onclick="askAds('محتاجين 10 أفراد أمن لشركة النسور، المرتب 5000 جنيه، من 8 الصبح لـ 8 بالليل، العنوان الإسكندرية')">مثال: 10 أفراد أمن</button>
+      <button class="btn sm" onclick="askAds('عايزين 5 عمال نظافة لشركة النور المرتب 4000')">مثال: 5 عمال نظافة</button>
+    </div>
+    <div class="chat" id="ads-chat-box">
+      ${adsChat.length ? adsChat.map((m) => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join('') : '<div class="msg bot">اكتبلي محتاجين إيه — مثال: «محتاجين 10 أفراد أمن لشركة النسور، المرتب 5000 جنيه، من 8 الصبح لـ 8 بالليل، العنوان الإسكندرية» — وأنا أجهزلك الإعلان.</div>'}
+    </div>
+    <div id="ads-draft-slot"></div>
+    <div class="chat-input">
+      <input id="ads-text" placeholder="اكتب طلب الإعلان…" autocomplete="off">
+      <button class="btn primary" id="ads-send">ابعت</button>
+    </div>
+    <div class="section-title"><h2>⚙️ إعدادات الإعلانات</h2></div>
+    <div id="ads-settings"></div>
+    <div class="section-title"><h2>📋 الإعلانات</h2>
+      <select id="ads-filter" style="width:auto">
+        <option value="all" ${adsFilter === 'all' ? 'selected' : ''}>كل الإعلانات</option>
+        <option value="pending" ${adsFilter === 'pending' ? 'selected' : ''}>بانتظار النشر</option>
+        <option value="published" ${adsFilter === 'published' ? 'selected' : ''}>اتنشر</option>
+      </select>
+    </div>
+    <div id="ads-history"></div>
+  `;
+  const box = $('#ads-chat-box');
+  box.scrollTop = box.scrollHeight;
+  $('#ads-send').addEventListener('click', adsSend);
+  $('#ads-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') adsSend(); });
+  $('#ads-filter').addEventListener('change', (e) => { adsFilter = e.target.value; renderAdsHistory(); });
+  if (adsDraft) showAdsDraft(adsPendingText);
+  renderAdsSettings();
+  renderAdsHistory();
+  loadAdsData();
+}
 
 // ---------- expose for inline handlers ----------
 window.switchTab = switchTab;

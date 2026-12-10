@@ -15,6 +15,7 @@ export const IMG = {
   workers: 'images/hero-workers.webp',
   partners: 'images/hero-partners.jpg',
   expenses: 'images/hero-expenses.jpg',
+  ads: 'images/hero-ads.jpg',
   bot: 'images/bot-avatar.webp',
 };
 

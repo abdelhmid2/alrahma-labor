@@ -10,6 +10,8 @@ const COL = {
   workers: 'alrahma_workers',
   expenses: 'alrahma_expenses',
   meta: 'alrahma_meta',
+  ads: 'alrahma_ads',
+  adGroups: 'alrahma_ad_groups',
 };
 
 // ---------- base64 helpers (no Buffer in the browser) ----------
@@ -58,6 +60,9 @@ export class Store {
     this.companies = [];
     this.workers = [];
     this.expenses = [];
+    this.ads = [];
+    this.adGroups = [];
+    this.settings = {};
     this.listeners = new Set();
     this.ready = false;
     this.unsubs = [];
@@ -142,6 +147,49 @@ export class Store {
   }
   async deleteExpense(id) {
     await this.db.collection(COL.expenses).doc(String(id)).delete();
+  }
+
+  // ---- Facebook Ads (alrahma_ads / alrahma_ad_groups / meta/settings) ----
+  // Deliberately one-time reads (get), NOT live listeners: if the new
+  // Firestore rules for the ads collections are not published yet, a
+  // listener would throw permission-denied and trip the app's global
+  // "database not ready" screen. One-time reads fail gracefully instead,
+  // and the Ads tab shows a hint to publish the rules.
+  async loadAds() {
+    const s = await this.db.collection(COL.ads).orderBy('created_at', 'desc').get();
+    this.ads = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return this.ads.slice();
+  }
+  listAds() { return this.ads.slice(); }
+  async addAd(data) {
+    const ref = await this.db.collection(COL.ads).add({ ...data, created_at: Date.now() });
+    return ref.id;
+  }
+  async updateAd(id, fields) {
+    await this.db.collection(COL.ads).doc(String(id)).update(fields);
+  }
+  async loadAdGroups() {
+    const s = await this.db.collection(COL.adGroups).orderBy('name').get();
+    this.adGroups = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return this.adGroups.slice();
+  }
+  listAdGroups() { return this.adGroups.slice(); }
+  async addAdGroup(name) {
+    const ref = await this.db.collection(COL.adGroups).add({ name: (name || '').trim(), created_at: Date.now() });
+    return ref.id;
+  }
+  async deleteAdGroup(id) {
+    await this.db.collection(COL.adGroups).doc(String(id)).delete();
+  }
+  async loadAdsSettings() {
+    const snap = await this.db.collection(COL.meta).doc('settings').get();
+    this.settings = snap.exists ? snap.data() : {};
+    return { ...this.settings };
+  }
+  getAdsSettings() { return { ...this.settings }; }
+  async saveAdsSettings(fields) {
+    await this.db.collection(COL.meta).doc('settings').set({ ...fields, updated_at: Date.now() }, { merge: true });
+    this.settings = { ...this.settings, ...fields };
   }
 }
 
