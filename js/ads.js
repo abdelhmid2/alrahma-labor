@@ -5,7 +5,19 @@
 // separate publisher process posts them to Facebook. No token or key
 // lives here or in any client code.
 import { normAr } from './store.js';
-import { companyMatches } from './assistant.js';
+
+// Local company-name matcher (same logic as the bot's helper, kept here so
+// the Ads section does not depend on assistant.js).
+function companyMatches(textNorm, name) {
+  const n = normAr(name);
+  if (!n) return false;
+  if (textNorm.includes(n)) return true;
+  const stripped = n.replace(/^شركه\s+/, '').trim();
+  if (stripped && textNorm.includes(stripped)) return true;
+  const first = stripped.split(' ').filter(Boolean)[0];
+  if (first && first.length >= 3 && textNorm.includes(first)) return true;
+  return false;
+}
 
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const EASTERN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
