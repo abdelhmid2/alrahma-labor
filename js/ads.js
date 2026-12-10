@@ -149,6 +149,10 @@ function findCompanyFallback(raw) {
     if (idx > 0) name = name.slice(0, idx).trim();
   }
   if (!name || STOP_WORDS.includes(name)) return null;
+  // Generic references ("بالشركه بتاعتنا", "شركتنا") are not company names.
+  const generic = ['بتاعتنا', 'بتاعنا', 'شركتنا', 'بتاعتكم', 'بتاعكم', 'الشركه', 'الشركة'];
+  const firstWord = name.split(' ')[0];
+  if (generic.includes(firstWord)) return null;
   return { name, id: null };
 }
 
@@ -222,14 +226,28 @@ export function generateAdText(p, whatsapp) {
 export function generateIntroPost(whatsapp) {
   const lines = [
     '👋 أهلاً بيكم في صفحة شركة الرحمة لتوريد العمالة',
-    'نوفر العمالة المدربة والمؤهلة: أمن وحراسة، نظافة، عمال إنشاءات، وخدمات أخرى.',
-    'نوصل العامل المناسب للمكان المناسب، بسرعة واحترافية.',
+    '',
+    'إحنا شركة متخصصة في توريد العمالة المدربة والمؤهلة لأصحاب الشركات والمصانع والمؤسسات.',
+    'نوفر لكم:',
+    '🔹 أفراد أمن وحراسة مدربين',
+    '🔹 عمال نظافة محترفين',
+    '🔹 عمال إنشاءات',
+    '🔹 خدمات عمالة أخرى حسب احتياجك',
+    '',
+    'هدفنا نوصل العامل المناسب للمكان المناسب، بسرعة واحترافية والتزام كامل.',
     '📍 الإسكندرية، مصر',
   ];
   lines.push(whatsapp
-    ? `📲 للتواصل واتساب: ${whatsapp}`
-    : '📲 للتواصل واتساب: [رقم الواتساب]');
+    ? `📲 للتواصل والاستفسار واتساب: ${whatsapp}`
+    : '📲 للتواصل والاستفسار واتساب: [رقم الواتساب]');
   return lines.join('\n');
+}
+
+// True when the user is asking for an intro/general post about the company
+// ("عرف الناس بصفحتنا", "بوست تعريفي") — not a job ad.
+export function isIntroRequest(text) {
+  const n = normAr(normalizeDigits(text || ''));
+  return ['تعريف', 'عرف الناس', 'عرفنا', 'بوست تعريفي', 'منشور تعريفي', 'قدم الشركه', 'عرف بالشركه', 'تعرف الناس', 'نعرف الناس'].some((k) => n.includes(normAr(k)));
 }
 
 // True when the parsed request has no job-like field at all, so the chat

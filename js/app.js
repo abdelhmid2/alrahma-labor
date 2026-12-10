@@ -4,7 +4,7 @@
 // phone sees the same data live.
 import { initFirebase, Store, hashPassword, verifyPassword, normAr, fmtMoney, todayISO } from './store.js';
 import { handleAssistant, helpText } from './assistant.js';
-import { parseAdRequest, generateAdText, generateIntroPost, isGeneralPost, normalizeDigits } from './ads.js';
+import { parseAdRequest, generateAdText, generateIntroPost, isGeneralPost, isIntroRequest, normalizeDigits } from './ads.js';
 import { parseImportFile } from './import.js';
 import { compressImage, sha256HexOfFile, dataUrlTooBig } from './photos.js';
 import { IMG, hero, companyLogoHTML } from './images.js';
@@ -1042,9 +1042,10 @@ async function adsSend() {
   const isNewRequest = /(محتاجين|عايزين|عاوزين|مطلوب)/.test(norm);
   adsDraft = mergeDraft(isNewRequest ? null : adsDraft, parsed);
   const wa = store.getAdsSettings().adsWhatsapp || '';
-  if (isGeneralPost(adsDraft)) {
-    // Not a job request (e.g. "عرف الناس بصفحتنا") — make a general post.
-    adsDraft = { company: null, companyId: null, role: null, count: 0, salary: 0, hours: '', address: '', missing: [], general: true };
+  // Intro/general post request ("عرف الناس بصفحتنا") — make the intro post
+  // directly, never a broken job ad.
+  if (isIntroRequest(text) || isGeneralPost(adsDraft)) {
+    adsDraft = { company: null, companyId: null, role: null, count: 0, salary: 0, hours: '', address: '', missing: [], general: true, imageUrl: 'images/hero-ads.jpg' };
     adsPendingText = generateIntroPost(wa);
   } else {
     adsPendingText = generateAdText(adsDraft, wa);
@@ -1058,9 +1059,13 @@ function showAdsDraft(text) {
   const slot = $('#ads-draft-slot');
   if (!slot) return;
   adsPendingText = text;
+  const imgHtml = adsDraft && adsDraft.imageUrl
+    ? `<img src="${esc(adsDraft.imageUrl)}" alt="صورة الإعلان" style="width:100%;border-radius:12px;margin-bottom:10px" onerror="this.style.display='none'">`
+    : '';
   slot.innerHTML = `
     <div class="ads-draft">
       <div class="ads-draft-title">📝 مسودة الإعلان — راجعها وعدّلها قبل النشر</div>
+      ${imgHtml}
       <textarea id="ads-draft-text" rows="9">${esc(text)}</textarea>
       <div class="actions">
         <button class="btn primary" id="ads-publish">✅ انشر الإعلان</button>
@@ -1094,6 +1099,8 @@ async function publishAdsDraft() {
       salary: adsDraft.salary || 0,
       hours: adsDraft.hours || '',
       address: adsDraft.address || '',
+      imageUrl: adsDraft.imageUrl || '',
+      general: !!adsDraft.general,
       status: 'pending',
     });
     adsDraft = null; adsPendingText = '';
