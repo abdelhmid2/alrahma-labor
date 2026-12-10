@@ -42,11 +42,28 @@ function companyStats(store, c) {
   return { workers: ws, supplied, active, left, income, expenses, net: income - expenses };
 }
 
+export function companyMatches(textNorm, name) {
+  const n = normAr(name);
+  if (!n) return false;
+  if (textNorm.includes(n)) return true;
+  // Also match on the distinctive part: strip a leading "شركة" and try the
+  // remaining name, and the first distinctive word (e.g. "النسور" for
+  // "شركة النسور للأمن").
+  const stripped = n.replace(/^شركه\s+/, '').trim();
+  if (stripped && textNorm.includes(stripped)) return true;
+  const first = stripped.split(' ').filter(Boolean)[0];
+  if (first && first.length >= 3 && textNorm.includes(first)) return true;
+  return false;
+}
+
 function findCompany(store, textNorm) {
   const all = store.listCompanies().slice().sort((a, b) => b.name.length - a.name.length);
   for (const c of all) {
     const n = normAr(c.name);
     if (n && textNorm.includes(n)) return c;
+  }
+  for (const c of all) {
+    if (companyMatches(textNorm, c.name)) return c;
   }
   return null;
 }
@@ -140,16 +157,28 @@ export async function handleAssistant(store, input) {
       : `تمام، سجلت إننا لسه ما قبضناش من شركة ${c.name}. المستحق عليها ${fmtMoney(st.income)} على ${st.supplied} عامل.` };
   }
 
-  // 4b) Mark company as contracted: "اتعاقدنا مع شركة X و Y"
-  if (has('اتعاقدنا مع', 'تعاقدنا مع', 'اتفقنا مع')) {
+  // 4b) Mark company as contracted: "اتعاقدنا مع شركة X و Y" (also "تقعدنا")
+  // and optionally set the deal: "هنورد لها 20 فرد الفرد ب 200 جنيه"
+  if (has('اتعاقدنا مع', 'تعاقدنا مع', 'تقعدنا مع', 'تقعدنا', 'تعاقدنا', 'اتفقنا مع', 'اتعاقدنا')) {
     const all = store.listCompanies();
-    const matched = all.filter((c) => normAr(c.name) && text.includes(normAr(c.name)));
+    const matched = all.filter((c) => companyMatches(text, c.name));
     if (!matched.length) return { reply: 'مع أنهو شركة؟ اكتب اسم الشركة مع الرسالة — مثال: «اتعاقدنا مع شركة النور».' };
     const today = todayISO();
+    // Extract deal terms: "20 فرد" (count) and "200 جنيه" (fee per worker).
+    const countM = raw.match(/(\d+)\s*(فرد|عامل|شخص)/);
+    const feeM = raw.match(/(\d+)\s*(جنيه|ج\.م|جنيه مصري)/);
+    const fee = feeM ? Number(feeM[1]) : null;
+    const count = countM ? Number(countM[1]) : null;
     for (const c of matched) {
-      await store.updateCompany(c.id, { status: 'contracted', contracted_at: today });
+      const fields = { status: 'contracted', contracted_at: today };
+      if (fee) fields.fee_per_worker = fee;
+      if (count) fields.requested_count = count;
+      await store.updateCompany(c.id, fields);
     }
-    return { reply: `تمام ✅ سجلت إننا اتعاقدنا مع ${matched.map((c) => c.name).join(' و ')} بتاريخ ${today}.` };
+    const terms = (count || fee)
+      ? ` — هنورد ${count || '؟'} فرد، الفرد بـ ${fee ? fmtMoney(fee) : '؟'}`
+      : '';
+    return { reply: `تمام ✅ سجلت إننا اتعاقدنا مع ${matched.map((c) => c.name).join(' و ')} بتاريخ ${today}${terms}.` };
   }
 
   // 5) How many sections? "عندي كام قسم"
