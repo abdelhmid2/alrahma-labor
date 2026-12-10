@@ -101,7 +101,7 @@ export async function handleAssistant(store, input) {
     const w = store.findWorkerByIdPhotoHash(photoHash);
     if (w) {
       const c = store.getCompany(w.company_id);
-      return { reply: 'لقيته من صورة البطاقة 👇\n' + workerFull(w, c?.name) };
+      return { reply: 'لقيته من صورة البطاقة 👇\n' + workerFull(w, c?.name), worker: w };
     }
     return { reply: 'صورة البطاقة دي مش متسجلة عندي لأي عامل. اتأكد إن الصورة هي نفس صورة البطاقة اللي اتبعتت وقت التسجيل — ولو بعتها من تيليجرام جرّب تبعتها كملف من غير ضغط، أو ابحث بالاسم أو رقم التليفون.' };
   }
@@ -113,7 +113,7 @@ export async function handleAssistant(store, input) {
     const w = store.listWorkers().find((x) => (x.phone || '').replace(/\D/g, '').slice(-9) === tail);
     if (w) {
       const c = store.getCompany(w.company_id);
-      return { reply: `الرقم ${digits} بتاع 👇\n` + workerFull(w, c?.name) };
+      return { reply: `الرقم ${digits} بتاع 👇\n` + workerFull(w, c?.name), worker: w };
     }
     return { reply: `الرقم ${digits} مش متسجل عندي لأي عامل.` };
   }
@@ -239,7 +239,7 @@ export async function handleAssistant(store, input) {
     if (matches.length === 1) {
       const w = matches[0];
       const c = store.getCompany(w.company_id);
-      return { reply: workerFull(w, c?.name) };
+      return { reply: workerFull(w, c?.name), worker: w };
     }
     if (matches.length > 1) {
       return { reply: `لقيت ${matches.length} عمال بالاسم ده:\n` + matches.map((w) => `• ${w.name} — ${w.phone}`).join('\n') + '\nابعت الاسم كامل أو رقم التليفون.' };
