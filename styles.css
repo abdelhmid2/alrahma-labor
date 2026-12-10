@@ -194,6 +194,18 @@ th { color: var(--muted); font-size: 13px; }
 .kv b { color: var(--green-dark); }
 .detail-img { width: 110px; height: 110px; object-fit: cover; border-radius: 14px; border: 1px solid var(--line); }
 
+/* ads */
+.ads-note { background: var(--green-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; margin-bottom: 12px; }
+.ads-draft { border: 2px solid var(--green); border-radius: var(--radius); padding: 12px; background: #fbfefc; margin-bottom: 10px; }
+.ads-draft-title { font-weight: 800; margin-bottom: 8px; }
+.ads-draft textarea { min-height: 180px; line-height: 1.7; }
+.ads-draft .actions { margin-top: 10px; }
+.ads-settings { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; background: var(--bg); margin-bottom: 8px; }
+.ad-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; background: #fff; }
+.ad-card-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ad-card-meta { font-size: 13px; color: var(--muted); margin: 4px 0; }
+.ad-card-text { font-size: 14px; white-space: pre-wrap; background: var(--bg); border-radius: 10px; padding: 10px; margin: 6px 0; }
+
 /* db-not-ready / extra */
 .login-card .num { direction: ltr; unicode-bidi: embed; }
 ol { text-align: right; padding-right: 20px; }
