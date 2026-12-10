@@ -489,8 +489,19 @@ function openWorkerForm(existing, presetCompany) {
         fields.id_photo_hash = fields.id_photo_hash || '';
         fields.photo_data = fields.photo_data || '';
         fields.id_photo_data = fields.id_photo_data || '';
-        await store.addWorker(fields);
-        toast('اتسجل العامل في قسم شركته');
+        // If this worker already exists (same phone or same name), update his
+        // record (attach the new photo) instead of creating a duplicate.
+        const digits = (s) => String(s || '').replace(/[^0-9]/g, '');
+        const dup = workersCache().find((x) =>
+          (fields.phone && digits(x.phone) && digits(x.phone) === digits(fields.phone)) ||
+          (fields.name && String(x.name).trim() === String(fields.name).trim()));
+        if (dup) {
+          await store.updateWorker(dup.id, fields);
+          toast('اتعدلت بيانات العامل (موجود قبل كده، ومكررتوش)');
+        } else {
+          await store.addWorker(fields);
+          toast('اتسجل العامل في قسم شركته');
+        }
       }
       closeModal();
       renderSections();
@@ -921,7 +932,7 @@ function renderAssistant() {
       <div>
         <div class="bot-name">🤖 مساعد شركة الرحمة</div>
         <div class="bot-sub">بوت الشركة على تيليجرام — اسأله عن أي عامل أو شركة بالاسم أو التليفون أو صورة البطاقة.</div>
-        <div class="bot-sub">حالة بوت تيليجرام: <b>لسه ما اتوصلش</b> — المساعد هنا في الموقع شغال على نفس قاعدة البيانات.</div>
+        <div class="bot-sub">المساعد هنا شغال على نفس قاعدة بيانات بوت تيليجرام.</div>
       </div>
     </div>
     <div class="section-title"><h2>💬 اسأل المساعد</h2><span class="hint">نفس أسئلة التيليجرام — بالاسم أو التليفون أو صورة البطاقة</span></div>
@@ -933,7 +944,7 @@ function renderAssistant() {
       <button class="btn sm" onclick="askAssistant('المصروفات')">المصروفات</button>
     </div>
     <div class="chat" id="chat-box">
-      ${chatHistory.length ? chatHistory.map((m) => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join('') : '<div class="msg bot">اسألني عن أي عامل أو شركة — بالاسم أو رقم التليفون أو صورة البطاقة.</div>'}
+      ${chatHistory.length ? chatHistory.map((m) => `<div class="msg ${m.who}">${m.img ? `<img class="detail-img" src="${esc(m.img)}">` : ''}${esc(m.text)}</div>`).join('') : '<div class="msg bot">اسألني عن أي عامل أو شركة — بالاسم أو رقم التليفون أو صورة البطاقة.</div>'}
     </div>
     <div class="chat-input">
       <input id="chat-text" placeholder="اكتب سؤالك… مثال: عمال شركة النور" autocomplete="off">
@@ -953,18 +964,25 @@ function renderAssistant() {
       const hash = await sha256HexOfFile(f);
       const res = await handleAssistant(store, { text: '', photoHash: hash });
       pushMsg('bot', res.reply);
+      if (res.worker && res.worker.id_photo_data) pushMsg('bot', '📷 صورة البطاقة:', res.worker.id_photo_data);
     } catch (err) { pushMsg('bot', 'حصلت مشكلة: ' + err.message); }
     e.target.value = '';
   });
 }
 
-function pushMsg(who, text) {
-  chatHistory.push({ who, text });
+function pushMsg(who, text, img) {
+  chatHistory.push({ who, text, img: img || null });
   const box = $('#chat-box');
   if (box) {
     const div = document.createElement('div');
     div.className = 'msg ' + who;
-    div.textContent = text;
+    if (img) {
+      const im = document.createElement('img');
+      im.className = 'detail-img';
+      im.src = img;
+      div.appendChild(im);
+    }
+    div.appendChild(document.createTextNode(text));
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
   }
@@ -979,6 +997,7 @@ async function sendChat() {
   try {
     const res = await handleAssistant(store, { text });
     pushMsg('bot', res.reply);
+    if (res.worker && res.worker.id_photo_data) pushMsg('bot', '📷 صورة البطاقة:', res.worker.id_photo_data);
   } catch (e) { pushMsg('bot', 'حصلت مشكلة: ' + e.message); }
 }
 window.askAssistant = (q) => { const inp = $('#chat-text'); if (inp) { inp.value = q; sendChat(); } };

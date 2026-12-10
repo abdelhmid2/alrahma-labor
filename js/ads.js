@@ -239,8 +239,8 @@ export function generateIntroPost(whatsapp) {
   ];
   lines.push(whatsapp
     ? `📲 للتواصل والاستفسار واتساب: ${whatsapp}`
-    : '📲 للتواصل والاستفسار واتساب: [رقم الواتساب]');
-  return lines.join('\n');
+    : null);
+  return lines.filter((l) => l !== null).join('\n');
 }
 
 // True when the user is asking for an intro/general post about the company
