@@ -19,6 +19,7 @@ let store = null;
 let authed = false;
 let currentTab = 'dashboard';
 let chatHistory = [];
+let assistantCtx = { lastSuggestedId: null, suggestedIds: [] };
 let adsChat = [];
 let adsDraft = null;
 let adsPendingText = '';
@@ -178,28 +179,6 @@ $('#change-pass-btn').addEventListener('click', () => {
       showLogin(false);
     } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
   });
-});
-
-$('#bot-status-btn').addEventListener('click', () => {
-  openModal(`
-    <div class="bot-profile">
-      <img src="${IMG.bot}" alt="بوت شركة الرحمة" onerror="this.style.display='none'">
-      <div>
-        <div class="bot-name">🤖 بوت شركة الرحمة</div>
-        <div class="bot-sub">بوت تيليجرام الخاص بالشركة — نفس المساعد اللي في تبويب «مساعد البوت».</div>
-      </div>
-    </div>
-    <h3>حالة ربط التيليجرام</h3>
-    <p>⏳ البوت لسه متربطش — محتاج توكن البوت من BotFather.</p>
-    <p class="hint">الموقع ده على GitHub Pages (صفحات ثابتة) ومقدرش يشغّل بوت بنفسه. كود البوت جاهز في الملف <b class="num">telegram-bot/worker.js</b> وهيشتغل على استضافة Cloudflare Workers المجانية (من غير كارت) أول ما التوكن يتوصل. خطوات الربط:</p>
-    <ol>
-      <li>افتح تيليجرام وابحث عن @BotFather</li>
-      <li>ابعت /newbot واختار اسم البوت ويوزرنيم ينتهي بـ bot</li>
-      <li>خد التوكن من BotFather وابعته بالطريقة الآمنة (مش في الشات)</li>
-      <li>بعد ربط التوكن، البوت يشتغل على نفس قاعدة البيانات دي</li>
-    </ol>
-    <div class="actions"><button class="btn" onclick="closeModal()">تمام</button></div>
-  `);
 });
 
 // ---------- tabs ----------
@@ -931,20 +910,20 @@ function renderAssistant() {
       <img src="${IMG.bot}" alt="مساعد شركة الرحمة" onerror="this.style.display='none'">
       <div>
         <div class="bot-name">🤖 مساعد شركة الرحمة</div>
-        <div class="bot-sub">بوت الشركة على تيليجرام — اسأله عن أي عامل أو شركة بالاسم أو التليفون أو صورة البطاقة.</div>
-        <div class="bot-sub">المساعد هنا شغال على نفس قاعدة بيانات بوت تيليجرام.</div>
+        <div class="bot-sub">اسأله عن أي عامل أو شركة بالاسم أو التليفون أو صورة البطاقة، أو اطلب منه رقم شركة تكلمها.</div>
       </div>
     </div>
-    <div class="section-title"><h2>💬 اسأل المساعد</h2><span class="hint">نفس أسئلة التيليجرام — بالاسم أو التليفون أو صورة البطاقة</span></div>
+    <div class="section-title"><h2>💬 اسأل المساعد</h2><span class="hint">اكتب سؤالك بإيدك زي ما تحب — مش لازم صيغة معينة</span></div>
     <div class="quick">
-      <button class="btn sm" onclick="askAssistant('عندي كام قسم؟')">عندي كام قسم؟</button>
+      <button class="btn sm" onclick="askAssistant('كام شركة ما اتعاقدناش معها لسه؟')">كام شركة ما اتعاقدناش معها لسه؟</button>
+      <button class="btn sm" onclick="askAssistant('ابعتلي رقم شركة أكلمها')">ابعتلي رقم شركة أكلمها</button>
       <button class="btn sm" onclick="askAssistant('متعاقدين مع كام شركة؟')">متعاقدين مع كام شركة؟</button>
-      <button class="btn sm" onclick="askAssistant('لسه كام شركة ما توصلناش؟')">لسه كام شركة؟</button>
+      <button class="btn sm" onclick="askAssistant('عندي كام قسم؟')">عندي كام قسم؟</button>
       <button class="btn sm" onclick="askAssistant('الجرد')">الجرد</button>
       <button class="btn sm" onclick="askAssistant('المصروفات')">المصروفات</button>
     </div>
     <div class="chat" id="chat-box">
-      ${chatHistory.length ? chatHistory.map((m) => `<div class="msg ${m.who}">${m.img ? `<img class="detail-img" src="${esc(m.img)}">` : ''}${esc(m.text)}</div>`).join('') : '<div class="msg bot">اسألني عن أي عامل أو شركة — بالاسم أو رقم التليفون أو صورة البطاقة.</div>'}
+      ${chatHistory.length ? chatHistory.map((m) => `<div class="msg ${m.who}">${m.img ? `<img class="detail-img" src="${esc(m.img)}">` : ''}${esc(m.text)}</div>`).join('') : '<div class="msg bot">اسألني عن أي عامل أو شركة — بالاسم أو رقم التليفون أو صورة البطاقة. أو قولي «ابعتلي رقم شركة أكلمها» وأنا أديك رقم من الشركات اللي لسه ما اتعاقدناش معاها.</div>'}
     </div>
     <div class="chat-input">
       <input id="chat-text" placeholder="اكتب سؤالك… مثال: عمال شركة النور" autocomplete="off">
@@ -962,7 +941,8 @@ function renderAssistant() {
     pushMsg('user', '📷 [صورة بطاقة]');
     try {
       const hash = await sha256HexOfFile(f);
-      const res = await handleAssistant(store, { text: '', photoHash: hash });
+      const res = await handleAssistant(store, { text: '', photoHash: hash, ctx: assistantCtx });
+      assistantCtx = res.ctx || assistantCtx;
       pushMsg('bot', res.reply);
       if (res.worker && res.worker.id_photo_data) pushMsg('bot', '📷 صورة البطاقة:', res.worker.id_photo_data);
     } catch (err) { pushMsg('bot', 'حصلت مشكلة: ' + err.message); }
@@ -995,7 +975,8 @@ async function sendChat() {
   inp.value = '';
   pushMsg('user', text);
   try {
-    const res = await handleAssistant(store, { text });
+    const res = await handleAssistant(store, { text, ctx: assistantCtx });
+    assistantCtx = res.ctx || assistantCtx;
     pushMsg('bot', res.reply);
     if (res.worker && res.worker.id_photo_data) pushMsg('bot', '📷 صورة البطاقة:', res.worker.id_photo_data);
   } catch (e) { pushMsg('bot', 'حصلت مشكلة: ' + e.message); }

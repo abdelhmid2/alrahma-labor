@@ -1,7 +1,9 @@
-// Bot assistant brain (Arabic): answers questions, looks workers up by
-// name / phone / ID-photo hash, lists a company's workers, reports money,
-// expenses and inventory. Store-agnostic: works with the Firestore store
-// in the browser AND with the Telegram worker's REST store.
+// Assistant chat brain (Arabic): answers questions typed by hand in the
+// system chat, looks workers up by name / phone / ID-photo hash, lists a
+// company's workers, reports money, expenses and inventory, and runs the
+// partner-company calling flow (count not-yet-contracted companies, hand
+// out a phone number to call, record contracted / not-contracted).
+// Store-agnostic: works with the Firestore store in the browser.
 import { normAr, fmtMoney, todayISO } from './store.js';
 
 const CATEGORY_AR = {
@@ -90,8 +92,21 @@ function extractDigits(text) {
   return latin.replace(/\D/g, '');
 }
 
-// Main entry: (store, { text, photoHash }) -> { reply }
+// Main entry: (store, { text, photoHash, ctx }) -> { reply, worker?, ctx }
+// ctx is per-chat-session state kept by the caller: which company was last
+// handed out to call, and which ones were already suggested this session,
+// so «اتعاقدنا» / «لا ما اتعاقدناش» after a call lands on the right company
+// and the same number is not handed out twice in one session.
 export async function handleAssistant(store, input) {
+  const ctx = {
+    lastSuggestedId: input.ctx?.lastSuggestedId || null,
+    suggestedIds: Array.isArray(input.ctx?.suggestedIds) ? [...input.ctx.suggestedIds] : [],
+  };
+  const res = await handleAssistantInner(store, input, ctx);
+  return { ...res, ctx };
+}
+
+async function handleAssistantInner(store, input, ctx) {
   const raw = (input.text || '').trim();
   const text = normAr(raw);
   const photoHash = input.photoHash || null;
@@ -103,7 +118,7 @@ export async function handleAssistant(store, input) {
       const c = store.getCompany(w.company_id);
       return { reply: 'لقيته من صورة البطاقة 👇\n' + workerFull(w, c?.name), worker: w };
     }
-    return { reply: 'صورة البطاقة دي مش متسجلة عندي لأي عامل. اتأكد إن الصورة هي نفس صورة البطاقة اللي اتبعتت وقت التسجيل — ولو بعتها من تيليجرام جرّب تبعتها كملف من غير ضغط، أو ابحث بالاسم أو رقم التليفون.' };
+    return { reply: 'صورة البطاقة دي مش متسجلة عندي لأي عامل. اتأكد إنها نفس صورة البطاقة اللي اتسجلت وقت تسجيل العامل، أو ابحث بالاسم أو رقم التليفون.' };
   }
 
   // 2) Phone lookup (a phone number in the message)
@@ -157,12 +172,81 @@ export async function handleAssistant(store, input) {
       : `تمام، سجلت إننا لسه ما قبضناش من شركة ${c.name}. المستحق عليها ${fmtMoney(st.income)} على ${st.supplied} عامل.` };
   }
 
-  // 4b) Mark company as contracted: "اتعاقدنا مع شركة X و Y" (also "تقعدنا")
-  // and optionally set the deal: "هنورد لها 20 فرد الفرد ب 200 جنيه"
-  if (has('اتعاقدنا مع', 'تعاقدنا مع', 'تقعدنا مع', 'تقعدنا', 'تعاقدنا', 'اتفقنا مع', 'اتعاقدنا')) {
+  // 4a) How many companies have we NOT contracted with yet?
+  // "في كام شركة ما اتعاقدناش معها لسه؟"
+  if (has('كام') && has('ما اتعاقدناش', 'ما تعاقدناش', 'ما تعقدناش', 'اتعاقدناش', 'تعاقدناش', 'تعقدناش', 'مش متعاقدين', 'لسه ما اتعاقدنا', 'لسه ما تعاقدنا', 'لسه ما تعقدنا')) {
+    const cs = store.listCompanies();
+    const notContacted = cs.filter((c) => c.status === 'not_contacted').length;
+    const responded = cs.filter((c) => c.status === 'responded').length;
+    const total = notContacted + responded;
+    if (!total) return { reply: 'اتعاقدنا مع كل الشركات اللي عندنا 🎉 مفيش شركة فاضلة.' };
+    return { reply: `لسه ${total} شركة ما اتعاقدناش معاهم:
+• ${notContacted} لسه ما توصلناش معاهم خالص
+• ${responded} استجابت ولسه ما اتعاقدناش
+قولي «ابعتلي رقم شركة أكلمها» وأنا أديك رقم تكلمه، وبعد المكالمة قولي اتعاقدنا ولا لا.` };
+  }
+
+  // 4b) Hand out a company phone number to call:
+  // "ابعتلي رقم من الشركات اللي ما اتعاقدناش معها" / "ابعتلي رقم شركة أكلمها"
+  // / "رقم تاني" / "اللي بعدها". If a company is named, give its number.
+  if ((has('ابعت', 'ابعث', 'هات', 'اديني', 'عايز', 'عاوز') && has('رقم') && has('شركة', 'شركات', 'اكلم', 'أكلم', 'نكلم')) ||
+      has('رقم تاني', 'اللي بعدها', 'اكلم مين', 'أكلم مين', 'نكلم مين')) {
+    const named = findCompany(store, text);
+    if (named && !has('الشركات اللي', 'شركات ما', 'من الشركات')) {
+      ctx.lastSuggestedId = named.id;
+      if (!ctx.suggestedIds.includes(named.id)) ctx.suggestedIds.push(named.id);
+      return { reply: `شركة ${named.name}:
+• الرقم: ${named.phone || 'مفيش رقم متسجل لها'}
+${named.contact_name ? `• المسؤول: ${named.contact_name}\n` : ''}${named.address ? `• العنوان: ${named.address}\n` : ''}• الحالة: ${STATUS_AR[named.status] || named.status}
+بعد المكالمة قولي «اتعاقدنا» أو «لا ما اتعاقدناش» وأنا أسجلها.` };
+    }
+    const poolAll = store.listCompanies().filter((c) => c.status === 'not_contacted');
+    if (!poolAll.length) {
+      const responded = store.listCompanies().filter((c) => c.status === 'responded').length;
+      return { reply: responded
+        ? `مفيش شركات فاضلة ما توصلناش معاها — كلهم اتكلمنا معاهم. فاضل ${responded} شركة استجابت ولسه ما اتعاقدناش، دول محتاجين متابعة.`
+        : 'مفيش شركات فاضلة نكلمها — اتعاقدنا مع الكل 🎉' };
+    }
+    let pool = poolAll.filter((c) => !ctx.suggestedIds.includes(c.id));
+    let restarted = false;
+    if (!pool.length) { pool = poolAll; ctx.suggestedIds = []; restarted = true; }
+    const withPhone = pool.filter((c) => (c.phone || '').replace(/\D/g, '').length >= 8);
+    const pick = (withPhone.length ? withPhone : pool)[0];
+    ctx.lastSuggestedId = pick.id;
+    ctx.suggestedIds.push(pick.id);
+    return { reply: `${restarted ? 'خلصنا اللي ما اتبعتوش في الجلسة دي، هنبدأ من الأول:\n' : ''}كلم الشركة دي 👇
+• الاسم: ${pick.name}
+• الرقم: ${pick.phone || 'مفيش رقم متسجل لها'}
+${pick.contact_name ? `• المسؤول: ${pick.contact_name}\n` : ''}${pick.address ? `• العنوان: ${pick.address}\n` : ''}لسه فاضل ${poolAll.length} شركة ما توصلناش معاهم.
+بعد المكالمة قولي «اتعاقدنا» أو «لا ما اتعاقدناش» وأنا أسجلها على طول. ولو عايز رقم تاني قولي «رقم تاني».` };
+  }
+
+  // 4c) Report back after a call: NOT contracted.
+  // "لا ما اتعاقدناش" (about the last suggested company, or a named one).
+  if (has('ما اتعاقدناش', 'ما تعاقدناش', 'ما تعقدناش', 'اتعاقدناش', 'تعاقدناش', 'تعقدناش', 'مش هنتعاقد', 'رفضوا', 'مش عايزين يتعاقدوا') && !has('كام')) {
+    const named = findCompany(store, text);
+    const c = named || (ctx.lastSuggestedId ? store.getCompany(ctx.lastSuggestedId) : null);
+    if (!c) return { reply: 'أنهو شركة اللي ما اتعاقدتوش معاها؟ اكتب اسمها، أو اطلب مني رقم شركة الأول بـ«ابعتلي رقم شركة أكلمها».' };
+    if (c.status === 'contracted') return { reply: `شركة ${c.name} متسجلة عندي إننا اتعاقدنا معاها أصلاً. لو ده غلط قولي وأنا أصلحه.` };
+    await store.updateCompany(c.id, { status: 'responded' });
+    if (String(ctx.lastSuggestedId) === String(c.id)) ctx.lastSuggestedId = null;
+    const left = store.listCompanies().filter((x) => x.status === 'not_contacted').length;
+    return { reply: `تمام، سجلت شركة ${c.name} إنها استجابت بس لسه ما اتعاقدناش، ومش هبعت رقمها تاني في اللي لسه ما توصلناش.
+لسه فاضل ${left} شركة ما توصلناش معاهم. قولي «ابعتلي رقم شركة أكلمها» لو عايز تكمل.` };
+  }
+
+  // 4d) Mark company as contracted: "اتعاقدنا مع شركة X و Y" (also "تقعدنا"),
+  // or a bare "اتعاقدنا" right after a suggested number (uses ctx), and
+  // optionally set the deal: "هنورد لها 20 فرد الفرد ب 200 جنيه".
+  if (has('اتعاقدنا مع', 'تعاقدنا مع', 'تقعدنا مع', 'تقعدنا', 'تعاقدنا', 'اتفقنا مع', 'اتعاقدنا', 'تعقدنا', 'اتعقدنا') &&
+      !has('ما اتعاقدناش', 'ما تعاقدناش', 'ما تعقدناش', 'اتعاقدناش', 'تعاقدناش', 'تعقدناش')) {
     const all = store.listCompanies();
-    const matched = all.filter((c) => companyMatches(text, c.name));
-    if (!matched.length) return { reply: 'مع أنهو شركة؟ اكتب اسم الشركة مع الرسالة — مثال: «اتعاقدنا مع شركة النور».' };
+    let matched = all.filter((c) => companyMatches(text, c.name));
+    if (!matched.length && ctx.lastSuggestedId) {
+      const c = store.getCompany(ctx.lastSuggestedId);
+      if (c) matched = [c];
+    }
+    if (!matched.length) return { reply: 'مع أنهو شركة؟ اكتب اسم الشركة مع الرسالة — مثال: «اتعاقدنا مع شركة النور». أو اطلب رقم شركة تكلمها الأول.' };
     const today = todayISO();
     // Extract deal terms: "20 فرد" (count) and "200 جنيه" (fee per worker).
     const countM = raw.match(/(\d+)\s*(فرد|عامل|شخص)/);
@@ -174,11 +258,26 @@ export async function handleAssistant(store, input) {
       if (fee) fields.fee_per_worker = fee;
       if (count) fields.requested_count = count;
       await store.updateCompany(c.id, fields);
+      if (String(ctx.lastSuggestedId) === String(c.id)) ctx.lastSuggestedId = null;
     }
     const terms = (count || fee)
       ? ` — هنورد ${count || '؟'} فرد، الفرد بـ ${fee ? fmtMoney(fee) : '؟'}`
       : '';
-    return { reply: `تمام ✅ سجلت إننا اتعاقدنا مع ${matched.map((c) => c.name).join(' و ')} بتاريخ ${today}${terms}.` };
+    const left = store.listCompanies().filter((x) => x.status === 'not_contacted').length;
+    return { reply: `تمام ✅ سجلت إننا اتعاقدنا مع ${matched.map((c) => c.name).join(' و ')} بتاريخ ${today}${terms}.
+لسه فاضل ${left} شركة ما توصلناش معاهم.` };
+  }
+
+  // 4e) Mark company as responded: "استجابت شركة النور" / "كلمتهم" (ctx).
+  if ((has('استجابت', 'ردت علينا', 'ردوا علينا', 'كلمتهم', 'كلمته') && !has('كام'))) {
+    const named = findCompany(store, text);
+    const c = named || (ctx.lastSuggestedId ? store.getCompany(ctx.lastSuggestedId) : null);
+    if (c && c.status !== 'contracted') {
+      await store.updateCompany(c.id, { status: 'responded' });
+      if (String(ctx.lastSuggestedId) === String(c.id)) ctx.lastSuggestedId = null;
+      return { reply: `تمام ✅ سجلت شركة ${c.name} إنها استجابت. لما تتعاقدوا قولي «اتعاقدنا مع ${c.name}».` };
+    }
+    if (c && c.status === 'contracted') return { reply: `شركة ${c.name} متعاقدين معاها أصلاً ✅` };
   }
 
   // 5) How many sections? "عندي كام قسم"
@@ -305,11 +404,13 @@ ${lines || 'لسه مفيش مصروفات متسجلة.'}` };
     return { reply: `عندي ${ws.length} عمال. قولي اسم العامل أو رقم تليفونه، أو ابعت صورة بطاقته، وأنا أبعتلك بياناته وصورته:\n` + ws.map((w) => `• ${w.name} — ${w.phone || 'بدون تليفون'}`).join('\n') };
   }
 
-  return { reply: 'مفهمتش السؤال. جرّب واحد من دول:\n• «عندي كام قسم؟»\n• «عمال شركة النسور للأمن»\n• «العامل محمد أحمد» أو ابعت رقم تليفونه\n• «متعاقدين مع كام شركة؟»\n• «اتعاقدنا مع شركة النور»\n• «شركة النور: المستحق كام؟»\n• «محمد أحمد مشي»\n• «قبضنا من شركة النور»\n• «الجرد» أو «الصافي»\n• ابعت صورة بطاقة عامل عشان أجيب بياناته' };
+  return { reply: 'مفهمتش السؤال. جرّب واحد من دول:\n• «كام شركة ما اتعاقدناش معها لسه؟»\n• «ابعتلي رقم شركة أكلمها» — وبعد المكالمة قولي «اتعاقدنا» أو «لا ما اتعاقدناش»\n• «عندي كام قسم؟»\n• «عمال شركة النسور للأمن»\n• «العامل محمد أحمد» أو ابعت رقم تليفونه\n• «متعاقدين مع كام شركة؟»\n• «اتعاقدنا مع شركة النور»\n• «شركة النور: المستحق كام؟»\n• «محمد أحمد مشي»\n• «قبضنا من شركة النور»\n• «الجرد» أو «الصافي»\n• ابعت صورة بطاقة عامل عشان أجيب بياناته' };
 }
 
 export function helpText() {
-  return `أنا مساعد نظام شركة الرحمة لتوريد العمالة. اسألني:
+  return `أنا مساعد نظام شركة الرحمة لتوريد العمالة. اكتب سؤالك بإيدك زي ما تحب، واسألني:
+• «كام شركة ما اتعاقدناش معها لسه؟»
+• «ابعتلي رقم شركة أكلمها» — أديك رقم، وبعد المكالمة قولي «اتعاقدنا» أو «لا ما اتعاقدناش» وأنا أسجلها
 • «عندي كام قسم؟»
 • «عمال شركة النسور للأمن»
 • اسم عامل أو رقم تليفونه — أجيب ملفه كامل
