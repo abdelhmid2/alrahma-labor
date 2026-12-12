@@ -133,7 +133,11 @@ async function doLogin() {
     if (!a) return showLogin(true);
     const ok = $('#login-user').value.trim() === a.username
       && (await verifyPassword($('#login-pass').value, a.salt, a.hash));
-    if (!ok) { err.textContent = 'اليوزر أو الباسورد غلط'; err.classList.remove('hidden'); return; }
+    if (!ok) {
+      store.logActivity('login_failed', $('#login-user').value.trim());
+      err.textContent = 'اليوزر أو الباسورد غلط'; err.classList.remove('hidden'); return;
+    }
+    store.logActivity('login', $('#login-user').value.trim());
     sessionStorage.setItem('alrahma_auth', '1');
     showApp();
   } catch (e) {

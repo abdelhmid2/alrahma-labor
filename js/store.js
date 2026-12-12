@@ -191,6 +191,21 @@ export class Store {
     await this.db.collection(COL.meta).doc('settings').set({ ...fields, updated_at: Date.now() }, { merge: true });
     this.settings = { ...this.settings, ...fields };
   }
+  // ---- activity log: login events, so the owner can monitor the system ----
+  async logActivity(type, detail) {
+    try {
+      const ref = this.db.collection(COL.meta).doc('activity');
+      const snap = await ref.get();
+      const events = snap.exists && Array.isArray(snap.data().events) ? snap.data().events : [];
+      events.push({
+        type,
+        detail: String(detail || '').slice(0, 80),
+        at: Date.now(),
+        ua: (navigator.userAgent || '').slice(0, 160),
+      });
+      await ref.set({ events: events.slice(-200) });
+    } catch (e) { /* monitoring must never break the app */ }
+  }
 }
 
 // ---------- Arabic helpers (shared with the assistant & the UI) ----------
