@@ -902,6 +902,34 @@ async function deleteExpense(id) {
 }
 window.deleteExpense = deleteExpense;
 
+// ---------- voice input: speak instead of typing (Arabic) ----------
+// Uses the browser's speech recognition (Chrome on Android works well).
+// The recognized text lands in the input so the user can fix it before
+// sending. If the browser has no speech recognition, the mic hides itself.
+function wireVoice(btn, input) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!btn || !input) return;
+  if (!SR) { btn.style.display = 'none'; return; }
+  let rec = null;
+  btn.addEventListener('click', () => {
+    if (rec) { try { rec.stop(); } catch (e) { /* already stopped */ } return; }
+    rec = new SR();
+    rec.lang = 'ar-EG';
+    rec.interimResults = true;
+    rec.continuous = false;
+    const base = input.value ? input.value.trim() + ' ' : '';
+    btn.textContent = '🔴 بسمعك…';
+    rec.onresult = (e) => {
+      let t = '';
+      for (const r of e.results) t += r[0].transcript;
+      input.value = base + t;
+    };
+    rec.onerror = () => { toast('المايك مش شغال هنا — اتأكد إنك سامح للمتصفح بالمايك، أو اكتب بإيدك'); };
+    rec.onend = () => { rec = null; btn.textContent = '🎤'; input.focus(); };
+    try { rec.start(); } catch (e) { rec = null; btn.textContent = '🎤'; }
+  });
+}
+
 // ---------- assistant ----------
 function renderAssistant() {
   const el = $('#tab-assistant');
@@ -913,7 +941,7 @@ function renderAssistant() {
         <div class="bot-sub">اسأله عن أي عامل أو شركة بالاسم أو التليفون أو صورة البطاقة، أو اطلب منه رقم شركة تكلمها.</div>
       </div>
     </div>
-    <div class="section-title"><h2>💬 اسأل المساعد</h2><span class="hint">اكتب سؤالك بإيدك زي ما تحب — مش لازم صيغة معينة</span></div>
+    <div class="section-title"><h2>💬 اسأل المساعد</h2><span class="hint">اكتب سؤالك بإيدك زي ما تحب، أو اضغط 🎤 واتكلم — مش لازم صيغة معينة</span></div>
     <div class="quick">
       <button class="btn sm" onclick="askAssistant('كام شركة ما اتعاقدناش معها لسه؟')">كام شركة ما اتعاقدناش معها لسه؟</button>
       <button class="btn sm" onclick="askAssistant('ابعتلي رقم شركة أكلمها')">ابعتلي رقم شركة أكلمها</button>
@@ -927,6 +955,7 @@ function renderAssistant() {
     </div>
     <div class="chat-input">
       <input id="chat-text" placeholder="اكتب سؤالك… مثال: عمال شركة النور" autocomplete="off">
+      <button class="btn" id="chat-mic" title="اتكلم بدل ما تكتب">🎤</button>
       <label class="btn" title="ابعت صورة بطاقة">📷<input id="chat-photo" type="file" accept="image/*" style="display:none"></label>
       <button class="btn primary" id="chat-send">ابعت</button>
     </div>
@@ -934,6 +963,7 @@ function renderAssistant() {
   const box = $('#chat-box');
   box.scrollTop = box.scrollHeight;
   $('#chat-send').addEventListener('click', sendChat);
+  wireVoice($('#chat-mic'), $('#chat-text'));
   $('#chat-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
   $('#chat-photo').addEventListener('change', async (e) => {
     const f = e.target.files[0];
@@ -1248,7 +1278,7 @@ function renderAds() {
     ${hero(IMG.ads, '📣 الإعلانات', 'شات الإعلانات — قوله محتاجين كام عامل وفين، وهو يجهز الإعلان، وفرعون ينشره على صفحة الفيسبوك')}
     <div class="ads-note">📌 الإعلان اللي تنشره من هنا بيتسجل في قايمة الانتظار، وفرعون بينشره على صفحة الفيسبوك «شركة الرحمة لتوريد العمالة» لما تقوله. الجروبات بتنشر يدوي (نسخ الإعلان) — عشان الصفحة متتقيدش. اللي ييجي على الواتساب انت اللي بترد عليه بإيدك.</div>
     ${adsRulesMissing ? `<div class="error">قواعد الإعلانات لسه متنشرتش في Firebase — انشر البلوك الجديد من ملف <span class="num">firestore-rules-alrahma.txt</span> (قسم «الإعلانات») وبعدها حدّث الصفحة.</div>` : ''}
-    <div class="section-title"><h2>💬 شات الإعلانات</h2><span class="hint">اكتب طلبك بالعربي زي ما بتتكلم</span></div>
+    <div class="section-title"><h2>💬 شات الإعلانات</h2><span class="hint">اكتب طلبك بالعربي زي ما بتتكلم، أو اضغط 🎤 واتكلم على طول</span></div>
     <div class="quick">
       <button class="btn sm" onclick="askAds('محتاجين 10 أفراد أمن لشركة النسور، المرتب 5000 جنيه، من 8 الصبح لـ 8 بالليل، العنوان الإسكندرية')">مثال: 10 أفراد أمن</button>
       <button class="btn sm" onclick="askAds('عايزين 5 عمال نظافة لشركة النور المرتب 4000')">مثال: 5 عمال نظافة</button>
@@ -1259,6 +1289,7 @@ function renderAds() {
     <div id="ads-draft-slot"></div>
     <div class="chat-input">
       <input id="ads-text" placeholder="اكتب طلب الإعلان…" autocomplete="off">
+      <button class="btn" id="ads-mic" title="اتكلم بدل ما تكتب">🎤</button>
       <button class="btn primary" id="ads-send">ابعت</button>
     </div>
     <div class="section-title"><h2>⚙️ إعدادات الإعلانات</h2></div>
@@ -1275,6 +1306,7 @@ function renderAds() {
   const box = $('#ads-chat-box');
   box.scrollTop = box.scrollHeight;
   $('#ads-send').addEventListener('click', adsSend);
+  wireVoice($('#ads-mic'), $('#ads-text'));
   $('#ads-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') adsSend(); });
   $('#ads-filter').addEventListener('change', (e) => { adsFilter = e.target.value; renderAdsHistory(); });
   if (adsDraft) showAdsDraft(adsPendingText);
