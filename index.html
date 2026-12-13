@@ -5,14 +5,43 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>شركة الرحمة لتوريد العمالة</title>
 <link rel="stylesheet" href="styles.css">
-<!-- Firebase (compat) + SheetJS for Excel import -->
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="firebase-config.js"></script>
+<!-- Firebase (compat). Deferred so the page paints instantly; Excel library
+     loads lazily on first import instead of blocking first paint. -->
+<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script defer src="firebase-config.js"></script>
+<style>
+  #boot-splash{position:fixed;inset:0;background:#f6f1e7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:9999;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,Arial,sans-serif;text-align:center;padding:24px}
+  #boot-splash .logo{font-size:44px;font-weight:800;color:#146c43}
+  #boot-splash .name{font-size:19px;font-weight:700;color:#243024}
+  #boot-splash .spin{width:42px;height:42px;border-radius:50%;border:5px solid #d8e6dc;border-top-color:#146c43;animation:bootspin 0.9s linear infinite}
+  @keyframes bootspin{to{transform:rotate(360deg)}}
+  #boot-splash .msg{font-size:16px;color:#4a5a4a}
+  #boot-splash .slow{display:none;max-width:340px;font-size:15px;line-height:1.8;color:#7a4a12;background:#fdf3e0;border:1px solid #f0dcb4;border-radius:12px;padding:12px 16px}
+  #boot-splash button{display:none;background:#146c43;color:#fff;border:0;border-radius:10px;padding:12px 28px;font-size:16px;font-weight:700;cursor:pointer}
+</style>
 </head>
 <body>
+
+<!-- ======== BOOT SPLASH (visible instantly, hidden by app.js) ======== -->
+<div id="boot-splash">
+  <div class="logo">الرحمة</div>
+  <div class="name">شركة الرحمة لتوريد العمالة</div>
+  <div class="spin"></div>
+  <div class="msg" id="boot-msg">جاري تحميل السيستم...</div>
+  <div class="slow" id="boot-slow">التحميل طول شوية. اتأكد إن النت شغال كويس، وافتح اللينك في متصفح كروم نفسه مش من جوه الواتساب، وبعدين حدّث الصفحة.</div>
+  <button id="boot-retry" onclick="location.reload()">حدّث الصفحة</button>
+</div>
+<script>
+  setTimeout(function () {
+    var s = document.getElementById('boot-splash');
+    if (s && s.style.display !== 'none') {
+      document.getElementById('boot-slow').style.display = 'block';
+      document.getElementById('boot-retry').style.display = 'block';
+    }
+  }, 12000);
+</script>
 
 <!-- ======== LOGIN / SETUP ======== -->
 <div id="login-view" class="login-wrap hidden">
