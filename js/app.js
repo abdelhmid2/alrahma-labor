@@ -37,7 +37,13 @@ function toast(msg) {
   setTimeout(() => t.classList.add('hidden'), 3200);
 }
 
+function hideSplash() {
+  const s = document.getElementById('boot-splash');
+  if (s) s.style.display = 'none';
+}
+
 function showDbNotReady() {
+  hideSplash();
   authed = false;
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
@@ -48,6 +54,7 @@ function showDbNotReady() {
 }
 
 function showLogin(setupNeeded) {
+  hideSplash();
   authed = false;
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
@@ -58,6 +65,7 @@ function showLogin(setupNeeded) {
 }
 
 function showApp() {
+  hideSplash();
   authed = true;
   $('#login-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
@@ -101,7 +109,16 @@ async function boot() {
   } catch (e) {
     console.error(e);
     if (isDbNotReadyError(e)) showDbNotReady();
-    else showLogin(false);
+    else if (typeof firebase === 'undefined' || !store) {
+      // Libraries or database unreachable (weak/blocked connection):
+      // keep the splash up with a clear message instead of a dead form.
+      const msg = document.getElementById('boot-msg');
+      if (msg) msg.textContent = 'مش قادرين نوصل لقاعدة البيانات. اتأكد من النت وحدّث الصفحة.';
+      const slow = document.getElementById('boot-slow');
+      if (slow) slow.style.display = 'block';
+      const retry = document.getElementById('boot-retry');
+      if (retry) retry.style.display = 'block';
+    } else showLogin(false);
   }
 }
 
@@ -707,6 +724,16 @@ function renderPartners() {
     const f = e.target.files[0];
     if (!f) return;
     try {
+      if (!window.XLSX) {
+        toast('جاري تجهيز الاستيراد...');
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+          s.onload = resolve;
+          s.onerror = () => reject(new Error('xlsx load failed'));
+          document.head.appendChild(s);
+        });
+      }
       const rows = await parseImportFile(f, window.XLSX);
       const known = new Set(companiesCache().map((x) => normAr(x.name)));
       let imported = 0, skipped = 0;
