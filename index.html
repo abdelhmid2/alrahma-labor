@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>شركة الرحمة لتوريد العمالة</title>
-<link rel="stylesheet" href="styles.css">
-<!-- Firebase (compat). Deferred so the page paints instantly; Excel library
-     loads lazily on first import instead of blocking first paint. -->
-<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<link rel="stylesheet" href="styles.css?v=3">
+<!-- Firebase (compat), self-hosted so no external CDN can block the page.
+     Deferred so the page paints instantly; Excel library loads lazily. -->
+<script defer src="js/firebase-app-compat.js"></script>
+<script defer src="js/firebase-auth-compat.js"></script>
+<script defer src="js/firebase-firestore-compat.js"></script>
 <script defer src="firebase-config.js"></script>
 <style>
   #boot-splash{position:fixed;inset:0;background:#f6f1e7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:9999;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,Arial,sans-serif;text-align:center;padding:24px}
@@ -41,6 +41,24 @@
       document.getElementById('boot-retry').style.display = 'block';
     }
   }, 12000);
+  // Surface any startup error on the splash itself, so a screenshot
+  // from the team shows exactly what went wrong.
+  function bootError(text) {
+    var s = document.getElementById('boot-splash');
+    if (!s || s.style.display === 'none') return;
+    var msg = document.getElementById('boot-msg');
+    if (msg) msg.textContent = 'حصلت مشكلة في فتح السيستم';
+    var slow = document.getElementById('boot-slow');
+    if (slow) { slow.style.display = 'block'; slow.textContent = 'ابعت سكرين شوت للشاشة دي للمهندس عبد الحميد. تفاصيل: ' + text; }
+    var retry = document.getElementById('boot-retry');
+    if (retry) retry.style.display = 'block';
+  }
+  window.addEventListener('error', function (e) {
+    bootError((e.message || 'خطأ غير معروف') + (e.filename ? ' — ' + e.filename.split('/').pop() + ':' + e.lineno : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    bootError(String((e.reason && (e.reason.message || e.reason.code)) || e.reason || 'خطأ في الاتصال'));
+  });
 </script>
 
 <!-- ======== LOGIN / SETUP ======== -->
@@ -113,6 +131,6 @@
 <div id="modal-root"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>
